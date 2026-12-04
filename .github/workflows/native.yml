@@ -79,6 +79,13 @@ jobs:
       options: --privileged
     steps:
       - uses: actions/checkout@v7
+      # The image ships a Flathub summary cached when it was built (2026-11-29).
+      # With it, installing the Qt WebEngine base fails to load the summary's
+      # signature; fetching a fresh index fixes the install.
+      - name: Refresh the Flathub index
+        run: |
+          rm -rf /var/lib/flatpak/repo/tmp/cache/summaries /var/lib/flatpak/repo/tmp/cache/summary*
+          flatpak remote-ls --system flathub --columns=ref > /dev/null
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: native/packaging/flatpak/io.github.shreyasajj.StremioTV.yml
