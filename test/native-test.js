@@ -250,6 +250,17 @@ function recordPeak(source, ms) {
   check('Resume offered on detail', (await page.text('.screen:not(.hidden)')).includes('Resume'));
 
   // ---- Resume starts where we left off ----
+  // The 30 s sample was left near its end, where a resume starts over and
+  // the check would wait for it to play back to 10 s in real time. Save a
+  // position that is actually sought to.
+  await page.evaluate(() => {
+    const lib = JSON.parse(localStorage.getItem('stv.library'));
+    for (const entry of Object.values(lib)) entry.time = 12;
+    localStorage.setItem('stv.library', JSON.stringify(lib));
+    return window.stremioTV.router.refresh();
+  });
+  await page.waitForFunction(() => [...document.querySelectorAll('.screen:not(.hidden) .focusable')]
+    .some((b) => b.textContent.includes('Resume')));
   await page.evaluate(() => [...document.querySelectorAll('.screen:not(.hidden) .focusable')]
     .find((b) => b.textContent.includes('Resume'))?.focus());
   await key('Enter');
@@ -344,9 +355,11 @@ function recordPeak(source, ms) {
     check('bridge: resume opens existing stream selection', resume.ok && resume.result.delivery === 'stream_selection');
     await key('Enter');
     check('bridge: stored playback reaches libmpv', !!await waitFor(async () => (await mpvGet('time-pos')) > 10, {timeout:15000}));
+    // The state is published on player events: wait for the one that
+    // follows the resume seek, not the first "playing" (position 0).
     const media = await waitFor(async () => {
       const state = (await call('get_state')).result?.media;
-      return state?.state === 'playing' && state?.duration > 0 ? state : null;
+      return state?.state === 'playing' && state?.duration > 0 && state.position >= 10 ? state : null;
     });
     check('bridge: native title, duration, position and content ID', media?.title === 'Mock Movie 1' && media.content_id === 'mock:movie1'
       && media.position >= 10 && !!media.updated_at);
