@@ -49,6 +49,19 @@ export function metaFacts(meta, { genres = 3 } = {}) {
   return facts;
 }
 
+// A series' episodes, without the placeholder seasons some catalogs add ahead
+// of an announcement: Cinemeta lists "Season 5, Episode 1" with no air date
+// for a season that does not exist yet. A season is dropped when none of its
+// episodes has a date while the rest of the series is dated; an addon that
+// dates nothing keeps everything.
+export function listedVideos(meta) {
+  const videos = meta?.videos || [];
+  const dated = (v) => !isNaN(Date.parse(v.released));
+  if (!videos.some(dated)) return videos;
+  const datedSeasons = new Set(videos.filter(dated).map((v) => v.season));
+  return videos.filter((v) => v.season === 0 || datedSeasons.has(v.season));
+}
+
 // The series' next unreleased episode (specials aside), or null.
 export function nextEpisode(meta, now = Date.now()) {
   let next = null;
@@ -97,12 +110,22 @@ export function cachedMeta(type, id) {
 // Background images are only fetched once their element nears the screen:
 // home rows hold hundreds of posters and TV boxes have little memory.
 let observer = null;
+
+// With a fallback, the image is only shown once it has loaded, and the
+// fallback takes its place when it can't be (a listed still that 404s).
+function show(node) {
+  const { bg, bgFallback } = node.dataset;
+  const set = (url) => { node.style.backgroundImage = `url("${url}")`; };
+  if (!bgFallback || bgFallback === bg) { set(bg); return; }
+  preload(bg).then((ok) => { if (node.dataset.bg === bg) set(ok ? bg : bgFallback); });
+}
+
 function lazyObserver() {
   if (!observer) {
     observer = new IntersectionObserver((entries) => {
       for (const e of entries) {
         if (!e.isIntersecting) continue;
-        e.target.style.backgroundImage = `url("${e.target.dataset.bg}")`;
+        show(e.target);
         observer.unobserve(e.target);
       }
     }, { rootMargin: '400px 800px' });
@@ -110,10 +133,11 @@ function lazyObserver() {
   return observer;
 }
 
-export function lazyBackground(node, url) {
+export function lazyBackground(node, url, fallback) {
   if (!url) return;
   node.dataset.bg = url;
-  if (typeof IntersectionObserver === 'undefined') node.style.backgroundImage = `url("${url}")`;
+  if (fallback) node.dataset.bgFallback = fallback;
+  if (typeof IntersectionObserver === 'undefined') show(node);
   else lazyObserver().observe(node);
 }
 

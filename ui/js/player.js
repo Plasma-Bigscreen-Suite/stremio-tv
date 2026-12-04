@@ -32,8 +32,9 @@ export function isPlayerOpen() {
   return !!session;
 }
 
-// ctx: { url, meta, videoId, videoLabel, streamTitle, resumeTime, nextVideo, onNext,
-//        onSwitchStream(time, hint) }
+// ctx: { url, meta, videoId, videoLabel, streamTitle, source, resumeTime, nextVideo,
+//        onNext, onSwitchStream(time, hint), onFail() }
+// onFail replaces the error message when the stream never starts.
 export function openPlayer(ctx) {
   if (session) closePlayer();
   // The player owns the screen: no dialog may stay drawn over the video
@@ -132,6 +133,7 @@ export function openPlayer(ctx) {
 
   // ---- video events ----
   video.addEventListener('loadedmetadata', () => {
+    s.started = true;
     if (ctx.resumeTime && ctx.resumeTime > 5 && (!video.duration || ctx.resumeTime < video.duration - 10)) {
       video.currentTime = ctx.resumeTime;
     }
@@ -171,6 +173,9 @@ export function openPlayer(ctx) {
   // Pause when the app loses focus or is hidden: no decode, no stream
   // download, (almost) no CPU while another app is in front. Playback stays
   // paused on return — press OK to resume.
+  // The speakers go with it: a paused player that keeps the audio device
+  // (silence, or the Dolby/DTS pause signal on passthrough) leaves the app
+  // now in front without sound.
   s.pauseForBackground = () => {
     if (!video.paused && !video.ended) {
       video.pause();
@@ -178,6 +183,7 @@ export function openPlayer(ctx) {
       // Don't stack the overlay's focus scope on top of an open menu.
       if (!hasOpenModal()) setMode('controls');
     }
+    video.releaseAudioForBackground?.();
   };
   s.onVisibility = () => { if (document.hidden) s.pauseForBackground(); };
   window.addEventListener('blur', s.pauseForBackground);
@@ -185,8 +191,10 @@ export function openPlayer(ctx) {
   if (window.shell?.onWindowBlur) window.shell.onWindowBlur(() => { if (session === s) s.pauseForBackground(); });
 
   function fail(msg) {
-    toast(msg, 'error');
+    const retry = !s.started && ctx.onFail;
+    if (!retry) toast(msg, 'error');
     closePlayer();
+    if (retry) ctx.onFail();
   }
 
   // ---- overlay state machine ----
@@ -448,6 +456,7 @@ export function openPlayer(ctx) {
       nextVideoId: ctx.nextVideo?.id || null,
       time: video.currentTime,
       duration: video.duration,
+      source: ctx.source || null,
     });
   }
   s.saveProgress = saveProgress;

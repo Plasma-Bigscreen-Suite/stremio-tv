@@ -4,9 +4,9 @@
 import { el, toast, confirmModal, titleArt, factsRow, nextEpisodeLine, progressBar, formatTime } from '../ui.js';
 import { getMeta } from '../addons.js';
 import { Storage } from '../storage.js';
-import { playFlow, resumeFlow, videoLabel } from '../streams.js';
+import { playFlow, resumeFlow, resumesSavedStream, videoLabel } from '../streams.js';
 import { icon } from '../icons.js';
-import { backdropUrl, lazyBackground, preload } from '../art.js';
+import { backdropUrl, lazyBackground, preload, listedVideos } from '../art.js';
 
 export async function render({ router, params }) {
   const { type, id, preview } = params;
@@ -47,16 +47,21 @@ export async function render({ router, params }) {
   body.append(btnRow);
 
   const isSeries = Array.isArray(meta.videos) && meta.videos.length > 0;
-  const seasons = isSeries
-    ? [...new Set(meta.videos.map((v) => v.season))].sort((a, b) => (a ?? 99) - (b ?? 99))
-    : [];
+  // Announced-only seasons (no air dates) are left out, unless that is where
+  // the saved progress or the requested episode is.
   const selectedVideoId = params.videoId || entry?.videoId;
-  let season = selectedVideoId
-    ? meta.videos?.find((v) => v.id === selectedVideoId)?.season ?? seasons.find((s) => s !== 0) ?? seasons[0]
+  const listed = isSeries ? listedVideos(meta) : [];
+  const selected = isSeries && selectedVideoId ? meta.videos.find((v) => v.id === selectedVideoId) : null;
+  const videos = selected && !listed.includes(selected)
+    ? meta.videos.filter((v) => listed.includes(v) || v.season === selected.season)
+    : listed;
+  const seasons = [...new Set(videos.map((v) => v.season))].sort((a, b) => (a ?? 99) - (b ?? 99));
+  let season = selected
+    ? selected.season ?? seasons.find((s) => s !== 0) ?? seasons[0]
     : seasons.find((s) => s !== 0) ?? seasons[0];
 
   function episodesOf(s) {
-    const vids = meta.videos.filter((v) => v.season === s);
+    const vids = videos.filter((v) => v.season === s);
     return vids.sort((a, b) => (a.episode ?? a.number ?? 0) - (b.episode ?? b.number ?? 0));
   }
 
@@ -65,6 +70,13 @@ export async function render({ router, params }) {
       icon('play'), `Resume${entry.videoLabel ? ' ' + entry.videoLabel : ''} · ${formatTime(entry.time)}`);
     resumeBtn.addEventListener('click', () => resumeFlow(meta, entry).catch((e) => toast(e.message, 'error')));
     btnRow.append(resumeBtn);
+    // Resume goes straight back into the stream used last time; this is the
+    // way to a different one.
+    if (resumesSavedStream(entry)) {
+      const streamsBtn = el('button', { class: 'focusable btn detail-streams' }, icon('layers'), 'Other streams');
+      streamsBtn.addEventListener('click', () => resumeFlow(meta, entry, { pick: true }).catch((e) => toast(e.message, 'error')));
+      btnRow.append(streamsBtn);
+    }
   }
 
   if (!isSeries) {
@@ -113,7 +125,7 @@ export async function render({ router, params }) {
       const upcoming = released && released.getTime() > Date.now();
       const thumb = el('div', { class: 'episode-thumb' },
         num !== undefined ? el('span', { class: 'episode-num', text: `E${num}` }) : null);
-      lazyBackground(thumb, v.thumbnail || bg);
+      lazyBackground(thumb, v.thumbnail || bg, bg);
       if (entry?.videoId === v.id && entry.duration) thumb.append(progressBar(entry.time / entry.duration));
       const date = released && !isNaN(released)
         ? released.toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' })

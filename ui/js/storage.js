@@ -72,7 +72,8 @@ export const Storage = {
 
   // ---- library / watch progress ----
   // entries keyed `${type}:${id}`:
-  // { type, id, name, poster, videoId, videoLabel, time, duration, updatedAt }
+  // { type, id, name, poster, videoId, videoLabel, time, duration, updatedAt,
+  //   source: { url, title, bingeGroup } — the stream it was played from }
   getLibrary: () => read(KEYS.library, {}),
   getLibraryEntry(type, id) {
     return this.getLibrary()[`${type}:${id}`] || null;

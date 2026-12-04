@@ -367,8 +367,10 @@ function check(name, cond, info = '') {
     await page.waitForTimeout(300);
     await page.evaluate(() => [...document.querySelectorAll('.screen:not(.hidden) .btn')].find((x) => /Play|Resume/.test(x.textContent)).focus());
     await press('Enter', 300);
-    await page.waitForFunction(() => document.querySelectorAll('#modal-root .list-item').length > 0, null, { timeout: 10000 });
-    await press('Enter', 200);
+    // Resume goes straight back into the stream used before; Play asks.
+    await page.waitForFunction(() => document.querySelectorAll('#modal-root .list-item').length > 0
+      || !document.getElementById('player-root').classList.contains('hidden'), null, { timeout: 10000 });
+    if (await page.locator('#modal-root .list-item').count()) await press('Enter', 200);
     await page.waitForFunction(() => window.__fakeMpv.state.time > 1, null, { timeout: 10000 });
     await page.waitForTimeout(300);
     const st = await lastPublished();
@@ -437,8 +439,9 @@ function check(name, cond, info = '') {
     await page.waitForTimeout(300);
     await page.evaluate(() => [...document.querySelectorAll('.screen:not(.hidden) .btn')].find((x) => /Play|Resume/.test(x.textContent)).focus());
     await press('Enter', 300);
-    await page.waitForFunction(() => document.querySelectorAll('#modal-root .list-item').length > 0, null, { timeout: 10000 });
-    await press('Enter', 200);
+    await page.waitForFunction(() => document.querySelectorAll('#modal-root .list-item').length > 0
+      || !document.getElementById('player-root').classList.contains('hidden'), null, { timeout: 10000 });
+    if (await page.locator('#modal-root .list-item').count()) await press('Enter', 200);
     await page.waitForTimeout(1500);
     const log = () => page.evaluate(() => window.__fakeMpv.log.filter((l) => l[0] === 'set' && (l[1] === 'aid' || l[1] === 'audio-spdif-pause-bursts')).map((l) => `${l[1]}=${l[2]}`));
     check('mpv gets the pause-burst option', (await log()).includes('audio-spdif-pause-bursts=true'), (await log()).slice(-4).join(' '));
@@ -446,6 +449,17 @@ function check(name, cond, info = '') {
     await press('Enter', 300);
     check('paused', await page.evaluate(() => window.__fakeMpv.state.pause === true));
     check('with the pause signal the audio stays open', (await log()).filter((x) => x === 'aid=no').length === before, (await log()).slice(-4).join(' '));
+    // Another app comes to the front: it needs the audio device, pause
+    // signal or not.
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.waitForTimeout(300);
+    check('another app in front gets the audio device', (await log()).filter((x) => x === 'aid=no').length === before + 1, (await log()).slice(-4).join(' '));
+    await press('Enter', 300);
+    check('resuming takes the audio track back', await page.evaluate(() => window.__fakeMpv.state.pause === false)
+      && /^aid=\d+$/.test((await log()).slice(-1)[0] || ''), (await log()).slice(-4).join(' '));
+    await press('Enter', 300);
+    check('paused again', await page.evaluate(() => window.__fakeMpv.state.pause === true));
+    check('a pause in front keeps the pause signal', (await log()).filter((x) => x === 'aid=no').length === before + 1, (await log()).slice(-4).join(' '));
     await press('Enter', 200);
     await press('Escape', 400);
     check('player closed', !(await playerOpen()));

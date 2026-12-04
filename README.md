@@ -41,9 +41,14 @@ remote: arrow keys, OK, and Back are all you need.
   posters grow with a short animation, on Home and Discover alike.
 - **Trailers** — rest on a title on Home for a few seconds and its trailer plays behind the title
   card (on lower rows the rows slide down to make room, and back when you move on). A **Trailer**
-  button in the title card and on the focused poster in Discover plays it full screen; any key
-  returns. Previews play with sound, muted or not at all (**Settings → Trailer previews**).
+  button in the title card plays it full screen; any key returns. In Discover, **OK** on a title
+  asks: **Play** (the default), **Play trailer** or **Details**. Previews play with sound, muted
+  or not at all (**Settings → Trailer previews**).
 - **Continue Watching** — progress is stored locally; resume from Home, Library, or the title page.
+  Resume goes straight back into the stream you were watching; **Other streams** next to it
+  picks a different one (and comes up by itself if that stream is gone).
+- **Makes room for other apps** — switching to another app pauses playback and closes the audio
+  device, so the app in front has the speakers, Dolby/DTS passthrough included.
 - **Subtitles** — embedded tracks plus subtitle addons (e.g. OpenSubtitles), with adjustable size.
 - **Search built for the remote** — the on-screen keyboard sits next to a **Top matches** list
   that updates as you type: press **Right** to move into it and **OK** to open a title, no need

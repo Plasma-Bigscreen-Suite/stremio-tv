@@ -23,6 +23,7 @@ const PATHS = {
   download: `<path ${STROKE} d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/>`,
   restore: `<path ${STROKE} d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5"/>`,
   trash: `<path ${STROKE} d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>`,
+  layers: `<path ${STROKE} d="m12 4 8.5 4.5L12 13 3.5 8.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5"/>`,
   chevronDown: `<path ${STROKE} d="m6 9.5 6 6 6-6"/>`,
   chevronRight: `<path ${STROKE} d="m9.5 6 6 6-6 6"/>`,
   check: `<path ${STROKE} d="m5 12.5 4.5 4.5L19 7.5"/>`,
