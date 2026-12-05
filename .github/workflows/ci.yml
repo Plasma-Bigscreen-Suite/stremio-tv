@@ -130,7 +130,7 @@ jobs:
       needs: ${{ toJSON(needs) }}
       # The standard is 100. Until it is reached this is the combined line coverage last
       # measured, whole percent: it only goes up.
-      gates: combined=90
+      gates: combined=92
 
   version:
     needs: report
