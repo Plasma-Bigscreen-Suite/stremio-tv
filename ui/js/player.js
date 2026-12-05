@@ -658,7 +658,7 @@ async function loadSubtitleAsVtt(url) {
 }
 
 export function srtToVtt(input) {
-  const t = input.replace(/^﻿/, '').trim();
+  const t = input.replace(/^\uFEFF/, '').trim();
   if (/^WEBVTT/.test(t)) return t;
   const body = t
     .replace(/\r+/g, '')

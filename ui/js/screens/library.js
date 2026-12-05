@@ -1,6 +1,6 @@
 // Library: everything with saved watch progress.
 
-import { el, metaCard, toast } from '../ui.js';
+import { el, metaCard } from '../ui.js';
 import { Storage } from '../storage.js';
 
 export async function render({ router }) {

@@ -2,7 +2,7 @@
 // addon install.
 
 import { Nav } from './nav.js';
-import { el, toast, closeTopModal, hasOpenModal, confirmModal } from './ui.js';
+import { toast, closeTopModal, hasOpenModal, confirmModal } from './ui.js';
 import { installedAddons, installDefaultAddons } from './addons.js';
 import { Storage, Profiles } from './storage.js';
 import { chooseProfile } from './profiles.js';

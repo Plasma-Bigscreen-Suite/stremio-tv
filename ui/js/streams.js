@@ -6,7 +6,6 @@ import { el, toast, openModal } from './ui.js';
 import { Nav } from './nav.js';
 import { getStreams, resolveStreamUrl, streamUnplayableReason } from './addons.js';
 import { openPlayer } from './player.js';
-import { Storage } from './storage.js';
 import { listedVideos } from './art.js';
 
 function videoLabel(video) {
