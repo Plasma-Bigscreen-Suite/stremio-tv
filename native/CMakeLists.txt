@@ -44,6 +44,15 @@ if(TARGET Qt6::DBus)
     target_compile_definitions(stremio-tv-native PRIVATE STREMIO_TV_HAVE_DBUS)
 endif()
 
+# Test builds only (native/dev/run-tests.sh with COVERAGE=ON): gcov counters,
+# written when the process ends.
+option(STREMIO_TV_COVERAGE "Instrument the shell for line coverage" OFF)
+if(STREMIO_TV_COVERAGE)
+    target_compile_options(stremio-tv-native PRIVATE --coverage -O0 -fprofile-update=atomic)
+    target_link_options(stremio-tv-native PRIVATE --coverage)
+    target_compile_definitions(stremio-tv-native PRIVATE STREMIO_TV_COVERAGE)
+endif()
+
 include(GNUInstallDirs)
 install(TARGETS stremio-tv-native RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY "${STREMIO_TV_UI_SRC}/" DESTINATION ${CMAKE_INSTALL_DATADIR}/stremio-tv/ui)

@@ -1,17 +1,23 @@
 {
   "name": "stremio-tv",
   "version": "0.1.0",
-  "description": "A TV-first Stremio client for KDE Plasma Bigscreen — full addon support, remote-friendly navigation, native Qt + libmpv player.",
+  "description": "A TV-first Stremio client for KDE Plasma Bigscreen \u2014 full addon support, remote-friendly navigation, native Qt + libmpv player.",
   "license": "MIT",
   "scripts": {
-    "serve": "node test/static-server.js",
-    "mock-addon": "node test/mock-addon.js",
-    "test:addons": "node test/addon-live-test.js",
-    "test:ui": "node test/ui-test.js",
-    "test:native-flow": "node test/native-flow-test.js",
-    "test:native": "node test/native-test.js"
+    "serve": "node test/lib/static-server.js",
+    "mock-addon": "node test/lib/mock-addon.js",
+    "lint": "eslint .",
+    "test": "npm run test:unit && npm run test:component",
+    "test:unit": "node test/run-level.js unit",
+    "test:component": "node test/run-level.js component",
+    "test:integration": "node test/run-level.js integration",
+    "test:addons": "node test/addon-live-test.js"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "c8": "12.0.0",
+    "eslint": "10.16.0",
+    "globals": "17.15.0",
     "playwright-core": "^1.65.1"
   }
 }

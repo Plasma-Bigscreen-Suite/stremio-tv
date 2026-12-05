@@ -6,3 +6,5 @@ test/shots/
 native/build/
 .flatpak-builder/
 build-dir/
+coverage/
+test-results/

@@ -1,13 +1,9 @@
-// node --test test/recommend.test.js
+// node --test test/unit/recommend.test.js
 const test = require('node:test');
 const assert = require('node:assert');
 
-const fs = require('node:fs');
-const path = require('node:path');
-
-// The UI's modules are ES modules in a package without "type": load by content.
-const source = fs.readFileSync(path.join(__dirname, '../ui/js/recommend.js'));
-const load = () => import('data:text/javascript;base64,' + source.toString('base64'));
+// The UI's modules are ES modules; Node loads them by their syntax.
+const load = () => import('../../ui/js/recommend.js');
 
 test('likes, dislikes and watching shape the taste', async () => {
   const { tasteProfile, likedGenres } = await load();

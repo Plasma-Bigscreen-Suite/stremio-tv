@@ -48,10 +48,14 @@ class CdpPage {
         this.errorHandlers.forEach((h) => h(text));
       }
     };
+    // A dead connection (the app or its web process went away) fails what
+    // is waiting on it instead of leaving it waiting for ever.
+    ws.onclose = () => this.close(new Error('DevTools connection closed'));
     this.keyboard = { press: (key) => this.press(key) };
   }
 
   send(method, params = {}) {
+    if (this.closedWith) return Promise.reject(this.closedWith);
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
@@ -86,6 +90,7 @@ class CdpPage {
     const end = Date.now() + timeout;
     for (;;) {
       try { if (await this.evaluate(fn, arg)) return; } catch { /* page navigating */ }
+      if (this.closedWith) throw this.closedWith;
       if (Date.now() > end) throw new Error(`timeout waiting for ${String(fn).slice(0, 80)}`);
       await this.waitForTimeout(150);
     }
@@ -103,7 +108,24 @@ class CdpPage {
     await this.waitForTimeout(500);
   }
 
-  close() { try { this.ws.close(); } catch { /* ignore */ } }
+  // Precise (block-level) JavaScript coverage of the page's scripts.
+  async startCoverage() {
+    await this.send('Profiler.enable');
+    await this.send('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+  }
+
+  // Counts since the last call, as [{ scriptId, url, functions }].
+  async takeCoverage() {
+    return (await this.send('Profiler.takePreciseCoverage')).result;
+  }
+
+  close(reason = new Error('DevTools connection closed by the test')) {
+    if (this.closedWith) return;
+    this.closedWith = reason;
+    for (const { reject } of this.pending.values()) reject(reason);
+    this.pending.clear();
+    try { this.ws.close(); } catch { /* ignore */ }
+  }
 }
 
 module.exports = { CdpPage };
