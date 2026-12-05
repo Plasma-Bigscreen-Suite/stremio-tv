@@ -24,6 +24,12 @@ QDBusObjectPath trackId(const QVariantMap &media) {
         + QString::fromLatin1(QCryptographicHash::hash(identity.toUtf8(), QCryptographicHash::Sha1).toHex()));
 }
 
+// A season or episode number the UI published: a whole number up to 100000, else -1.
+static int number(const QVariantMap &media, const char *key) {
+    const double n = media.value(key, -1.0).toDouble();
+    return n >= 0 && n <= 100000 && n == std::floor(n) ? int(n) : -1;
+}
+
 QVariantMap metadata(const QVariantMap &media) {
     QVariantMap result;
     if (playbackStatus(media) == QLatin1String("Stopped")) return result;
@@ -33,6 +39,8 @@ QVariantMap metadata(const QVariantMap &media) {
     if (duration > 0) result.insert("mpris:length", QVariant::fromValue<qlonglong>(toMicroseconds(duration)));
     if (!episode.isEmpty() || !title.isEmpty()) result.insert("xesam:title", episode.isEmpty() ? title : episode);
     if (!episode.isEmpty() && !title.isEmpty()) result.insert("xesam:album", title);
+    if (!episode.isEmpty() && number(media, "season") >= 0) result.insert("xesam:discNumber", number(media, "season"));
+    if (!episode.isEmpty() && number(media, "episode_number") >= 0) result.insert("xesam:trackNumber", number(media, "episode_number"));
     if (!media.value("poster").toString().isEmpty()) result.insert("mpris:artUrl", media.value("poster").toString());
     return result;
 }

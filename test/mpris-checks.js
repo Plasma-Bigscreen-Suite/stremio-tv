@@ -150,6 +150,23 @@ async function mprisChecks(ctx) {
   check('mpris: an episode shows its label and its series', ep?.['xesam:title']?.value === 'S01E03 — Pilot'
     && !!next && next['xesam:title']?.value === 'S01E03 — Pilot', show(ep));
 
+  // Season and episode numbers: whole numbers only, season 0 kept, never for a film.
+  const numbers = async (state) => {
+    await publish(state);
+    return waitFor(async () => {
+      const m = await metadata();
+      return m['mpris:trackid'] && (m['xesam:title']?.value === state.episode || m['xesam:title']?.value === state.title) ? m : null;
+    }, { timeout: 5000 });
+  };
+  const special = await numbers({ ...episode, episode: 'S00E03 — Special', season: 0, episode_number: 3 });
+  const odd = await numbers({ ...episode, episode: 'S1.5 — Odd', season: 1.5, episode_number: 1e9 });
+  const numberedFilm = await numbers({ ...film, state: 'playing', title: 'Numbered Film', season: 1, episode_number: 1 });
+  check('mpris: season and episode numbers', special?.['xesam:discNumber']?.type === 'int32'
+    && special['xesam:discNumber'].value === 0 && special['xesam:trackNumber']?.value === 3
+    && !!odd && !odd['xesam:discNumber'] && !odd['xesam:trackNumber']
+    && !!numberedFilm && !numberedFilm['xesam:discNumber'] && !numberedFilm['xesam:trackNumber'],
+  show({ special, odd, numberedFilm }));
+
   await publish({ state: 'buffering', title: 'X' });
   await waitFor(async () => (await get('PlaybackStatus')) === 'Stopped', { timeout: 5000 });
   check('mpris: anything else is Stopped', (await get('PlaybackStatus')) === 'Stopped'
@@ -205,9 +222,12 @@ async function playbackChecks(ctx) {
   check('mpris: episode metadata', meta?.['xesam:title']?.value === 'S02E02 — Episode 2'
     && meta['xesam:album']?.value === 'Mock Series' && meta['mpris:length'].type === 'int64'
     && meta['mpris:length'].value > 29000000 && meta['mpris:length'].value < 31000000
-    && meta['mpris:trackid']?.type === 'object path' && (await get('CanSeek')) === true, show(meta));
+    && meta['mpris:trackid']?.type === 'object path' && (await get('CanSeek')) === true
+    && meta['xesam:discNumber']?.type === 'int32' && meta['xesam:discNumber'].value === 2
+    && meta['xesam:trackNumber']?.type === 'int32' && meta['xesam:trackNumber'].value === 2, show(meta));
   const hookState = (await hook('get_state')).result?.media;
-  check('mpris: the hook and MPRIS agree', hookState?.state === 'playing', show(hookState));
+  check('mpris: the hook and MPRIS agree', hookState?.state === 'playing'
+    && hookState.season === 2 && hookState.episode_number === 2, show(hookState));
 
   // ---- Live position (the published snapshot only moves every 15 s) ----
   const p1 = await get('Position');

@@ -152,7 +152,7 @@ void BridgeControl::publish(const QVariantMap &state) {
     }
     QString playback = state.value("state").toString();
     clean.insert("state", QStringList{"playing", "paused"}.contains(playback) ? playback : QStringLiteral("idle"));
-    for (const char *key : {"position", "duration"}) {
+    for (const char *key : {"position", "duration", "season", "episode_number"}) {
         bool ok = false;
         const double number = state.value(key).toDouble(&ok);
         if (ok && std::isfinite(number) && number >= 0 && !state.value(key).isNull()) clean.insert(key, number);
