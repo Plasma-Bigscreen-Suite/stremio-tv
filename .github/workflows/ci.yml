@@ -1,0 +1,232 @@
+# CI on every push and pull request (shreyasajj/ci); every push to main that passes CI is
+# released as vX.Y.Z with stremio-tv-x86_64.flatpak, stremio-tv-aarch64.flatpak and SHA256SUMS
+# attached.
+#
+# Three test levels feed one report: unit (pure modules in Node), component (the web UI in
+# headless Chrome against a mock addon and a fake native shell) and integration (the real
+# Qt + WebEngine + libmpv binary on a headless Wayland compositor, in the dev container).
+# Coverage is measured over ui/js, native/bridge.js and the C++ in native/ (not Main.qml, which
+# no tool measures, nor native/third_party). The required check is `report / CI passed`.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Pushes to main share one group and never cancel each other, so releases are made in order;
+# pull requests get a group per ref and cancel older runs.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions: {}
+
+jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/node.yml@latest
+    with:
+      install: npm ci --ignore-scripts
+      env: |
+        CHROMIUM_PATH=/usr/bin/google-chrome
+      lint: |
+        eslint: npm run lint
+      # test/run-level.js runs node --test under c8: JUnit XML into $CI_RESULTS_DIR, Cobertura
+      # into $CI_COVERAGE_DIR, every file of ui/js and native/bridge.js counted.
+      unit: node test/run-level.js unit
+      component: node test/run-level.js component
+
+  integration:
+    name: Integration (native shell on Wayland)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      test-levels: integration
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: shreyasajj/ci/actions/node-setup@latest
+        with:
+          install: npm ci --ignore-scripts
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Dev image
+        # Cached between runs: the Debian packages are only fetched when the Dockerfile changes.
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: native/dev
+          tags: stremio-tv-native-dev
+          load: true
+          cache-from: type=gha,scope=native-dev
+          cache-to: type=gha,scope=native-dev,mode=max
+      # The workspace is mounted at its own path so the coverage reports name the files as
+      # the runner does. Chromium needs more shared memory than Docker's 64 MB default.
+      - name: Build and test on headless Weston
+        uses: shreyasajj/ci/actions/test-level@latest
+        with:
+          level: integration
+          command: >-
+            docker run --rm --shm-size=2g
+            -v "$PWD":"$PWD" -w "$PWD" -v "$RUNNER_TEMP":"$RUNNER_TEMP"
+            -e CI_RESULTS_DIR -e CI_COVERAGE_DIR -e RUNNER_TEMP -e SHOTS=1 -e COVERAGE=ON
+            stremio-tv-native-dev sh native/dev/run-tests.sh
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-test-screenshots
+          path: test/shots/native-*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Pull requests build the x86_64 bundle once, so a change that breaks the Flatpak is seen
+  # before it reaches main; the release builds both architectures below.
+  flatpak-check:
+    name: Flatpak (pull request)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.10
+      options: --privileged
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The image ships a Flathub summary cached when it was built. With it, installing the
+      # Qt WebEngine base fails to load the summary's signature; a fresh index fixes that.
+      - name: Refresh the Flathub index
+        run: |
+          rm -rf /var/lib/flatpak/repo/tmp/cache/summaries /var/lib/flatpak/repo/tmp/cache/summary*
+          flatpak remote-ls --system flathub --columns=ref > /dev/null
+      - name: Build
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
+        with:
+          manifest-path: native/packaging/flatpak/io.github.shreyasajj.StremioTV.yml
+          bundle: stremio-tv-x86_64.flatpak
+          arch: x86_64
+          cache-key: flatpak-builder-x86_64-${{ hashFiles('native/packaging/flatpak/**') }}
+          upload-artifact: false
+
+  report:
+    needs: [ci, integration, flatpak-check]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: shreyasajj/ci/.github/workflows/report.yml@latest
+    with:
+      needs: ${{ toJSON(needs) }}
+
+  version:
+    needs: report
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/next-version.yml@latest
+    with:
+      # Only used when no vX.Y.Z tag is reachable; the existing tags (v0.8.1 and earlier) decide.
+      initial-version: "0.9.0"
+
+  build:
+    name: Flatpak (${{ matrix.arch }})
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.10
+      options: --privileged
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The version goes into the built bundle only (CMake's PROJECT_VERSION and the
+      # metainfo's newest <release>, which is the version Flatpak reports); never committed.
+      - name: Stamp the version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: sh native/packaging/stamp-version.sh "$VERSION"
+      - name: Refresh the Flathub index
+        run: |
+          rm -rf /var/lib/flatpak/repo/tmp/cache/summaries /var/lib/flatpak/repo/tmp/cache/summary*
+          flatpak remote-ls --system flathub --columns=ref > /dev/null
+      - name: Build
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
+        with:
+          manifest-path: native/packaging/flatpak/io.github.shreyasajj.StremioTV.yml
+          bundle: stremio-tv-${{ matrix.arch }}.flatpak
+          arch: ${{ matrix.arch }}
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('native/packaging/flatpak/**') }}
+          upload-artifact: false
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-flatpak-${{ matrix.arch }}
+          path: stremio-tv-${{ matrix.arch }}.flatpak
+          if-no-files-found: error
+
+  # One SHA256SUMS over both bundles: the opt-in updater checks its download against it.
+  checksums:
+    name: Checksums
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Download the bundles
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-flatpak-*
+          path: bundles
+          merge-multiple: true
+      - name: SHA256SUMS
+        run: |
+          cd bundles
+          ls -l
+          test -f stremio-tv-x86_64.flatpak && test -f stremio-tv-aarch64.flatpak
+          sha256sum stremio-tv-x86_64.flatpak stremio-tv-aarch64.flatpak > SHA256SUMS
+          cat SHA256SUMS
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-checksums
+          path: bundles/SHA256SUMS
+          if-no-files-found: error
+
+  # Each release-* artifact is downloaded into release/<artifact>/ and attached under its
+  # file name: stremio-tv-x86_64.flatpak, stremio-tv-aarch64.flatpak, SHA256SUMS.
+  publish:
+    needs: [version, build, checksums]
+    if: needs.version.outputs.release == 'true'
+    permissions:
+      contents: write
+    uses: shreyasajj/ci/.github/workflows/publish.yml@latest
+    with:
+      version: ${{ needs.version.outputs.version }}
+      tag: ${{ needs.version.outputs.tag }}
+      notes: ${{ needs.version.outputs.notes }}

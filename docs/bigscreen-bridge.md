@@ -68,7 +68,7 @@ It does not rebuild FFmpeg/mpv or publish anything. Use the full manifest if med
 library versions change. Keep profile data in the existing Flatpak app ID.
 
 ```sh
-node --test test/bridge-protocol.test.js
+node --test test/unit/bridge-protocol.test.js
 # Native Qt + libmpv + MQTT + local D-Bus checks in a private test session:
 docker build -t bigscreen-stremio-dev native/dev
 docker run --rm -v "$PWD":/src -w /src bigscreen-stremio-dev \

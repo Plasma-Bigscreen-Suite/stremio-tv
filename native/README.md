@@ -50,12 +50,13 @@ flatpak-builder --user --install --force-clean --install-deps-from=flathub \
 flatpak run io.github.shreyasajj.StremioTV
 ```
 
-CI (`.github/workflows/native.yml`) builds x86_64 and aarch64 bundles on every
-push. Pushing a `v*` tag publishes them as a GitHub Release.
+CI (`.github/workflows/ci.yml`) builds the x86_64 bundle for every pull
+request. Every push to `main` that passes the tests is released as the next
+`vX.Y.Z` with the x86_64 and aarch64 bundles and `SHA256SUMS` attached.
 
 ## Tests
 
-`test/native-test.js` launches the real binary, attaches over Chromium's remote
+`test/integration/native.test.js` launches the real binary, attaches over Chromium's remote
 debugging protocol, and drives it with remote keys against the mock addon. It
 checks playback through mpv's own properties: playing, pause, seek, the addon
 subtitle loaded, resume, and that the page goes transparent. With `SHOTS=1` it saves
@@ -64,9 +65,9 @@ composited window grabs, video included.
 ```bash
 # anywhere with Docker: headless Weston + software GL
 docker build -t stremio-tv-native-dev native/dev
-docker run --rm -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh
+docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh
 # or on the box itself, after building
-NATIVE_BIN=native/build/stremio-tv-native npm run test:native
+NATIVE_BIN=native/build/stremio-tv-native npm run test:integration
 ```
 
 ## Audio passthrough (Atmos/DTS) checklist
