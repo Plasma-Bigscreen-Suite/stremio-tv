@@ -48,6 +48,13 @@ Window {
         }
     }
 
+    // MPRIS for desktop tools: reads what appControl was told, steers through it.
+    // Not in the web channel: the page cannot call it.
+    Mpris {
+        control: appControl
+        player: mpv
+    }
+
     MpvVideo {
         anchors.fill: parent
         controller: mpv

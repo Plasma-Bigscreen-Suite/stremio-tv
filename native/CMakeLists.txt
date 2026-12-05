@@ -24,6 +24,7 @@ qt_add_qml_module(stremio-tv-native
         shellbridge.cpp shellbridge.h
         embedreferrer.cpp embedreferrer.h
         bridgecontrol.cpp bridgecontrol.h
+        mpris.cpp mpris.h
         homeassistant.cpp homeassistant.h
         phonesetup.cpp phonesetup.h
         third_party/qrcodegen/qrcodegen.cpp third_party/qrcodegen/qrcodegen.hpp
