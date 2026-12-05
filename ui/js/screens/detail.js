@@ -6,7 +6,7 @@ import { getMeta } from '../addons.js';
 import { Storage, Profiles } from '../storage.js';
 import { playFlow, resumeFlow, resumesSavedStream, videoLabel } from '../streams.js';
 import { icon } from '../icons.js';
-import { backdropUrl, lazyBackground, preload, listedVideos } from '../art.js';
+import { backdropUrl, lazyBackground, preload, listedVideos, episodeStill } from '../art.js';
 
 export async function render({ router, params }) {
   const { type, id, preview } = params;
@@ -131,7 +131,9 @@ export async function render({ router, params }) {
   }
 
   if (isSeries) {
-    const chips = el('div', { class: 'season-chips' });
+    // Right on the last season stays put: the nearest thing further right is an
+    // episode, and OK there would start playing it.
+    const chips = el('div', { class: 'season-chips', 'data-nav-stop': 'right' });
     const epList = el('div', { class: 'meta-row episode-row' });
     body.append(chips, epList);
 
@@ -147,7 +149,7 @@ export async function render({ router, params }) {
       const upcoming = released && released.getTime() > Date.now();
       const thumb = el('div', { class: 'episode-thumb' },
         num !== undefined ? el('span', { class: 'episode-num', text: `E${num}` }) : null);
-      lazyBackground(thumb, v.thumbnail || bg, bg);
+      lazyBackground(thumb, v.thumbnail, episodeStill(meta, v), bg);
       if (entry?.videoId === v.id && entry.duration) thumb.append(progressBar(entry.time / entry.duration));
       const date = released && !isNaN(released)
         ? released.toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' })

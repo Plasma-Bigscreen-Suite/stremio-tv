@@ -506,6 +506,13 @@ function check(name, cond, info = '') {
     await page.evaluate(() => document.querySelector('.episode-thumb').style.backgroundImage.includes('backdrop.png')),
     await page.evaluate(() => document.querySelector('.episode-thumb').style.backgroundImage));
   check('episode stills have a size', await page.evaluate(() => document.querySelector('.episode-thumb').offsetHeight > 100));
+  {
+    const before = await page.evaluateHandle(() => document.activeElement);
+    await page.evaluate(() => [...document.querySelectorAll('.season-chip')].pop().focus());
+    await key('ArrowRight');
+    check('Right on the last season stays on it', (await focusedText()) === 'Season 2', await focusedText());
+    await before.evaluate((node) => node.focus());
+  }
   check('detail shows when the next episode airs',
     ((await page.locator('.detail-body .next-episode').textContent().catch(() => '')) || '').includes('S2 E3'),
     await page.locator('.detail-body .next-episode').textContent().catch(() => 'missing'));

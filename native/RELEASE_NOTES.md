@@ -1,3 +1,16 @@
+### 0.9.0
+- **Profiles.** Each profile has its own Continue Watching, library, ratings and search history. Open **Profile** in the nav rail to switch or add one; what you had before stays with the first profile. With more than one profile the app asks **Who's watching?** when it starts.
+- **PIN lock with the arrow keys.** In **Manage profiles** a profile can be locked with four arrow presses on the remote. It keeps the rest of the house out of a profile; it is not encryption.
+- **Guest.** A profile that saves nothing: no watch progress, no ratings, no search history.
+- **For You.** A new tab with titles picked from what the profile watched and how it rated them. **Like** or **Dislike** a title on its page; pick a genre chip to see only that genre. Everything is worked out on the box. Guest has no For You.
+- **Other apps get the speakers.** Switching to another app pauses playback and now closes the audio device, Dolby/DTS passthrough included, so the app in front has sound.
+- **Resume goes straight back into the stream you were watching.** **Other streams**, next to Resume on Home and on the title page, picks a different one, and comes up by itself when the old stream is gone.
+- **Discover: OK asks what to do.** **Play** (the default), **Play trailer** or **Details**, instead of a Trailer button under the poster.
+- **Episode pictures everywhere.** An episode whose picture is missing or broken now gets the standard one for that episode, or the show's backdrop. Seasons that are only announced, with no air dates, are no longer listed.
+- Right on the last season no longer jumps into the episode list.
+
+---
+
 ### 0.8.1
 - **Built-in player updated to mpv 0.42.0.** Among its fixes, Dolby TrueHD passthrough recovers cleanly after seeking. The Dolby/DTS pause signal from 0.8.0 is carried over to it, and is now also proposed to the mpv project ([mpv#18771](https://github.com/mpv-player/mpv/pull/18771)).
 
