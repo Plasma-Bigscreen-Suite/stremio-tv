@@ -25,8 +25,10 @@ if [ "$COVERAGE" = ON ]; then
     out="${CI_COVERAGE_DIR:-coverage/integration}"
     mkdir -p "$out"
     # The shell's own sources: not Qt's generated code in the build
-    # directory, not the bundled QR code library.
-    gcovr --root . --object-directory "$BUILD" --filter 'native/' --exclude 'native/third_party/' \
+    # directory, not the bundled QR code library. The moc output is skipped
+    # before gcov runs: it names its headers by a path gcov cannot open.
+    gcovr --root . --object-directory "$BUILD" --gcov-exclude-directories '.*_autogen' \
+      --filter 'native/' --exclude 'native/third_party/' \
       --cobertura "$out/native.xml" --txt - || status=$?
 fi
 exit "$status"
