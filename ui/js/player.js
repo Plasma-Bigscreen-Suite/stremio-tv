@@ -454,6 +454,7 @@ export function openPlayer(ctx) {
       videoId: ctx.videoId || null,
       videoLabel: ctx.videoLabel || null,
       nextVideoId: ctx.nextVideo?.id || null,
+      genres: Array.isArray(ctx.meta.genres) ? ctx.meta.genres : undefined,
       time: video.currentTime,
       duration: video.duration,
       source: ctx.source || null,

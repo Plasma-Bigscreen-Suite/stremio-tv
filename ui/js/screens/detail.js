@@ -3,7 +3,7 @@
 
 import { el, toast, confirmModal, titleArt, factsRow, nextEpisodeLine, progressBar, formatTime } from '../ui.js';
 import { getMeta } from '../addons.js';
-import { Storage } from '../storage.js';
+import { Storage, Profiles } from '../storage.js';
 import { playFlow, resumeFlow, resumesSavedStream, videoLabel } from '../streams.js';
 import { icon } from '../icons.js';
 import { backdropUrl, lazyBackground, preload, listedVideos } from '../art.js';
@@ -94,6 +94,28 @@ export async function render({ router, params }) {
       playBtn.addEventListener('click', () => playFlow(meta, first).catch((e) => toast(e.message, 'error')));
       btnRow.append(playBtn);
     }
+  }
+
+  // Like / dislike: what For You learns from most. Pressing the current
+  // rating again clears it. Guest rates nothing.
+  if (!Profiles.isGuest()) {
+    const rateBtn = (value, name, label) => {
+      const b = el('button', { class: 'focusable btn rate-btn', 'data-rating': value, 'aria-label': label, title: label }, icon(name));
+      b.addEventListener('click', () => {
+        const next = Storage.getRating(meta.type, meta.id) === value ? 0 : value;
+        Storage.setRating(meta, next);
+        showRating();
+        toast(next > 0 ? 'Liked: more like this in For You' : next < 0 ? 'Disliked: less like this in For You' : 'Rating removed');
+      });
+      return b;
+    };
+    const rateBtns = [rateBtn(1, 'thumbUp', 'Like'), rateBtn(-1, 'thumbDown', 'Dislike')];
+    const showRating = () => {
+      const current = Storage.getRating(meta.type, meta.id);
+      rateBtns.forEach((b) => b.classList.toggle('on', Number(b.dataset.rating) === current));
+    };
+    showRating();
+    btnRow.append(...rateBtns);
   }
 
   if (entry) {
