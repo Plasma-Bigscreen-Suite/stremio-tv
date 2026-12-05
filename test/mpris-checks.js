@@ -1,6 +1,7 @@
 // MPRIS checks for the native end-to-end test: the real binary on the test's private bus.
 // Called once from native-test.js, with the player closed.
 const { execFile, spawn } = require('child_process');
+const path = require('path');
 const { randomUUID } = require('crypto');
 
 const DEST = 'org.mpris.MediaPlayer2.io.github.shreyasajj.StremioTV';
@@ -182,6 +183,12 @@ async function mprisChecks(ctx) {
   await playbackChecks(ctx);
 }
 
+// The television check (native/dev/tv-overlay-check.sh) with a stand-in overlay.
+const overlayCheck = (env) => new Promise((resolve) => execFile('sh', ['native/dev/tv-overlay-check.sh'], {
+  cwd: path.join(__dirname, '..'), timeout: 30000,
+  env: { ...process.env, OVERLAY_CMD: 'sleep 30', BEFORE: '1', DURING: '2', AFTER: '1', ...env },
+}, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, out: String(stdout) + String(stderr) })));
+
 // Real playback of the 30-second sample. Everything position-sensitive runs while paused, and
 // the block rewinds before it lets the sample run, so the player never reaches the end.
 async function playbackChecks(ctx) {
@@ -271,11 +278,21 @@ async function playbackChecks(ctx) {
   await page.waitForTimeout(500);
   check('mpris: stale, negative and too-far positions are ignored', (await mpvGet('time-pos')) < 1
     && seekedSignals().length === seekedBefore, `time-pos ${await mpvGet('time-pos')}, Seeked ${seekedSignals().length - seekedBefore} more`);
+  const refused = await overlayCheck({});
+  check('mpris: the overlay check refuses a paused player', refused.code === 2 && refused.out.includes('not playing'),
+    refused.out.trim());
 
   // ---- Play and PlayPause ----
   await call('Play');
   check('mpris: Play', !!await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 5000 })
     && !!await status('Playing'));
+  const passed = await overlayCheck({});
+  const rows = passed.out.split('\n').filter((l) => /^(before|during|after) /.test(l));
+  check('mpris: the overlay check passes during playback', passed.code === 0 && rows.length === 4
+    && rows.every((l) => l.includes(' Playing ')) && passed.out.includes('RESULT: PASS'), passed.out.trim().replace(/\n/g, ' | '));
+  const gone = await overlayCheck({ OVERLAY_CMD: 'true', DURING: '1' });
+  check('mpris: the overlay check is inconclusive without an overlay', gone.code === 3
+    && gone.out.includes('RESULT: INCONCLUSIVE'), gone.out.trim().replace(/\n/g, ' | '));
   await call('PlayPause');
   const toPaused = await status('Paused');
   await call('PlayPause');
