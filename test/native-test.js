@@ -144,7 +144,18 @@ function recordPeak(source, ms) {
     window.__beforeMockReload = true;
   }, [manifest, mockAddon.BASE]);
   await page.reload();
-  await page.waitForFunction(() => !window.__beforeMockReload && !!window.shell?.bridge && !!window.stremioTV?.router);
+  await page.waitForFunction(() => !window.__beforeMockReload && !!window.shell?.bridge && !!window.stremioTV?.router)
+    .catch(async (e) => {
+      // Say what the reloaded page is missing before giving up.
+      const state = await page.evaluate(() => ({
+        beforeReload: !!window.__beforeMockReload, readyState: document.readyState, url: location.href,
+        qt: typeof qt, transport: typeof qt !== 'undefined' && !!qt.webChannelTransport,
+        shellReady: !!window.shellReady, shell: !!window.shell, bridge: !!window.shell?.bridge,
+        stremioTV: !!window.stremioTV, screens: document.querySelectorAll('.screen').length,
+      })).catch((err) => `evaluate failed: ${err.message}`);
+      console.log('after reload:', JSON.stringify(state));
+      throw e;
+    });
   await page.waitForSelector('.meta-card', { timeout: 15000 });
   await page.waitForTimeout(500);
   check('home renders the mock catalog', await page.count('h2.row-title') >= 2);
