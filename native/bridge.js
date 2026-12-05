@@ -7,8 +7,39 @@
   'use strict';
   if (typeof qt === 'undefined' || !qt.webChannelTransport) return;
 
+  // A reload can leave replies to the previous page's calls in flight, and
+  // QWebChannel numbers every page's calls from 0: such a reply would be taken
+  // for the answer to one of ours. When that is the handshake, the page is left
+  // without window.shell. Calls are renumbered from a per-page base, and a
+  // reply to anything this page did not ask is dropped.
+  function ownRepliesOnly(real) {
+    const RESPONSE = 10; // QWebChannelMessageTypes.response
+    const base = (1 + Math.floor(Math.random() * 1e9)) * 1e6;
+    const pending = new Set();
+    const transport = {
+      onmessage: null,
+      send(text) {
+        const message = JSON.parse(text);
+        if (message.id !== undefined) {
+          message.id += base;
+          pending.add(message.id);
+        }
+        real.send(JSON.stringify(message));
+      },
+    };
+    real.onmessage = (event) => {
+      const message = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+      if (message.type === RESPONSE) {
+        if (!pending.delete(message.id)) return;
+        message.id -= base;
+      }
+      if (transport.onmessage) transport.onmessage({ data: message });
+    };
+    return transport;
+  }
+
   window.shellReady = new Promise((resolve) => {
-    new QWebChannel(qt.webChannelTransport, (channel) => {
+    new QWebChannel(ownRepliesOnly(qt.webChannelTransport), (channel) => {
       const native = channel.objects.native;
       const mpv = channel.objects.mpv;
       const ha = channel.objects.homeAssistant;
