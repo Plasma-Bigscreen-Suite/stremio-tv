@@ -8,6 +8,7 @@
 - **Discover: OK asks what to do.** **Play** (the default), **Play trailer** or **Details**, instead of a Trailer button under the poster.
 - **Episode pictures everywhere.** An episode whose picture is missing or broken now gets the standard one for that episode, or the show's backdrop. Seasons that are only announced, with no air dates, are no longer listed.
 - Right on the last season no longer jumps into the episode list.
+- **Automatic updates (optional).** One command sets the box up to install new releases by itself, once a day; see *Automatic updates* in the README. Releases now list SHA-256 checksums.
 
 ---
 

@@ -125,7 +125,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la dist
-          gh release create "$GITHUB_REF_NAME" dist/*.flatpak \
+          # The auto-updater checks its download against this list.
+          (cd dist && sha256sum *.flatpak > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/*.flatpak dist/SHA256SUMS \
             --title "Stremio TV $GITHUB_REF_NAME (native)" \
             --notes-file native/RELEASE_NOTES.md \
             --target "$GITHUB_SHA"
