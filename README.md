@@ -85,6 +85,21 @@ It shows up in the app launcher as **Stremio TV** (a tile in Plasma Bigscreen). 
 Linux with Plasma Bigscreen or any Wayland/X11 desktop; the app is always fullscreen.
 To build from source, see [native/README.md](native/README.md).
 
+### Automatic updates
+
+A bundle installed this way does not update by itself. To have the box follow new releases:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Plasma-Bigscreen-Suite/stremio-tv/main/native/packaging/auto-update/install.sh | sh
+```
+
+This installs a small updater in `~/.local/bin` and a systemd user timer that runs it once a
+day and ten minutes after start-up. It compares the installed version with the latest release,
+downloads the bundle for the box, checks it against the release's `SHA256SUMS` and installs
+it. Playback is not interrupted: the new version starts the next time the app is opened.
+Run `stremio-tv-update` to update right away, `journalctl --user -u stremio-tv-update` to see
+what it did, and the same script with `--remove` to turn it off.
+
 ## First start & AIOStreams
 
 1. On first start the app installs the default **Cinemeta** (catalogs/metadata) and
