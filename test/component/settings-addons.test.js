@@ -133,7 +133,40 @@ flow('settings, add-ons and library screens', async ({ check, cleanup }) => {
   await open('Exit Stremio TV');
   await pick('Exit');
   await check('Exit asks the native shell to quit', (await page.evaluate(() => window.__quit)) === true);
+
+  // With libmpv (a stand-in for the native shell's mpv object), the audio
+  // output settings appear.
+  await page.evaluate(() => {
+    window.shell = { mpv: { get: async (name) => (name === 'audio-device-list'
+      ? [{ name: 'auto', description: 'Autoselect' }, { name: 'alsa/hdmi:CARD=PCH,DEV=0', description: 'HDMI' }, { name: 'pipewire' }]
+      : null) } };
+  });
+  await show('settings');
+  await check('the audio device defaults to the system\'s', (await sub('Audio output device')) === 'System default (PipeWire/PulseAudio)');
+  await check('the passthrough pause mode is not offered by an mpv without it',
+    (await page.locator('[data-setting="passthrough-pause"]').count()) === 0);
+  await open('Audio output device');
+  const devices = await page.evaluate(() => [...document.querySelectorAll('.modal .list-item')].map((i) => i.textContent));
+  await check('every device but auto is offered once', devices.length === 3 && devices[1] === 'HDMIalsa/hdmi:CARD=PCH,DEV=0' && devices[2] === 'pipewirepipewire', devices.join(' | '));
+  await back();
+  await check('backing out keeps the default device', (await settings()).audioDevice === 'auto' || !(await settings()).audioDevice);
+  await open('Audio output device');
+  await pick('HDMI');
+  await check('a chosen device is kept and named', (await settings()).audioDevice === 'alsa/hdmi:CARD=PCH,DEV=0'
+    && (await sub('Audio output device')) === 'HDMI — alsa/hdmi:CARD=PCH,DEV=0'
+    && (await lastToast()) === 'Applies from the next video you play');
+  await page.evaluate(() => window.stremioTV.Storage.setSettings({ audioDevice: 'gone' }));
+  await show('settings');
+  await check('a device that is no longer there is shown by name', (await sub('Audio output device')) === 'gone');
+  await open('Surround passthrough');
+  await back();
+  await check('backing out keeps passthrough off', ((await settings()).audioPassthrough || '') === '');
+  await open('Surround passthrough');
+  await pick('Dolby Digital, Dolby Digital+');
+  await check('a passthrough preset is kept', (await settings()).audioPassthrough === 'ac3,eac3,dts'
+    && (await sub('Surround passthrough')).startsWith('Dolby Digital, Dolby Digital+ (incl. Atmos) and DTS.'));
   await page.evaluate(() => { delete window.shell; });
+  await show('settings');
 
   await page.locator('.setting-item', { hasText: 'About' }).dispatchEvent('click');
   await check('About does nothing', (await page.locator('.modal').count()) === 0 && (await title()) === 'Settings');
