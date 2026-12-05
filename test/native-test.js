@@ -197,9 +197,14 @@ function recordPeak(source, ms) {
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   check('losing focus pauses mpv', await waitFor(() => mpvGet('pause'), { timeout: 3000 }));
   check('paused overlay shows', await playerClass('show-controls'));
+  // The app now in front needs the speakers: mpv must let go of the device.
+  check('losing focus closes the audio output', await waitFor(async () => !(await mpvGet('current-ao')), { timeout: 3000 }),
+    `current-ao=${await mpvGet('current-ao')}`);
   await shot('03-paused-overlay');
   await key('Enter'); // focused Play button
   check('OK on Play resumes', await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 3000 }));
+  check('resuming reopens the audio output', await waitFor(async () => (await mpvGet('current-ao')) === 'pulse', { timeout: 5000 }),
+    `current-ao=${await mpvGet('current-ao')}`);
   await key('Escape');
   await page.waitForTimeout(300);
 

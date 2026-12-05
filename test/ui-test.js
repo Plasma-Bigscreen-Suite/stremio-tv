@@ -285,40 +285,43 @@ function check(name, cond, info = '') {
   check('discover grid renders', await page.locator('.meta-grid .meta-card').count() >= 10);
   await shot('03-discover');
 
-  // Discover: no trailer by itself; a Trailer button over the focused title
+  // Discover: no trailer by itself, and nothing between a title and the
+  // row below it; OK asks what to do with the title.
   await page.evaluate(() => document.querySelector('.meta-grid .meta-card').focus());
   await page.waitForTimeout(TRAILER_WAIT + 400);
   check('Discover does not start trailers by itself', (await page.locator('.trailer-stage').count()) === 0);
-  const pill = page.locator('.trailer-pill');
-  check('a focused Discover title gets a Trailer button', await pill.isVisible());
-  check('the Trailer button sits over its poster', await page.evaluate(() => {
-    const p = document.querySelector('.trailer-pill').getBoundingClientRect();
-    const c = document.activeElement.getBoundingClientRect();
-    return p.left > c.left && p.right < c.right && p.top > c.top && p.bottom < c.bottom;
-  }));
   const discoverCard = await focusedText();
   await key('ArrowDown');
-  check('Down from the title reaches its Trailer button', (await focusedClass()).includes('trailer-pill'), await focusedText());
-  await shot('03a-discover-trailer-button');
+  check('Down from a title goes to the title below',
+    (await focusedClass()).includes('meta-card') && (await focusedText()) !== discoverCard, await focusedText());
+  await key('ArrowUp');
+  check('Up returns to the title', (await focusedText()) === discoverCard, await focusedText());
+  await key('Enter');
+  await page.waitForSelector('.modal .list-item');
+  const choices = await page.locator('.modal .list-item .li-title').allTextContents();
+  check('OK on a title offers Play, its trailer and Details',
+    JSON.stringify(choices) === JSON.stringify(['Play', 'Play trailer', 'Details']), choices.join(' | '));
+  check('Play is the default choice', (await focusedText()).startsWith('Play') && !(await focusedText()).includes('trailer'), await focusedText());
+  await shot('03a-discover-choice');
+  await key('ArrowDown');
   await key('Enter');
   await page.waitForTimeout(800);
-  check('the Trailer button plays it full screen', (await page.locator('.trailer-stage.on').count()) === 1);
-  check('the trailer is the focused title\'s',
+  check('Play trailer plays it full screen', (await page.locator('.trailer-stage.on').count()) === 1);
+  check('the trailer is the chosen title\'s',
     discoverCard.includes(await page.locator('.trailer-stage .title-text').textContent().catch(() => '?')));
   await shot('03b-discover-trailer');
   await key('Escape');
   await page.waitForTimeout(700);
-  check('Back closes the trailer and stays on the button',
-    (await page.locator('.trailer-stage').count()) === 0 && (await focusedClass()).includes('trailer-pill'), await focusedText());
-  await key('ArrowUp');
-  check('Up returns to the title', (await focusedText()) === discoverCard, await focusedText());
-  await key('ArrowRight');
+  check('Back closes the trailer and returns to the title',
+    (await page.locator('.trailer-stage').count()) === 0 && (await focusedText()) === discoverCard, await focusedText());
+  await key('Enter');
+  await page.waitForSelector('.modal .list-item');
+  await key('Enter'); // Play
+  await page.waitForSelector('.modal .list-item .li-sub', { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('.modal .modal-title')?.textContent.startsWith('Streams'));
+  check('Play goes straight to the streams', (await page.locator('.modal .modal-title').textContent()).includes(discoverCard.slice(0, 12)));
+  await key('Escape');
   await page.waitForTimeout(300);
-  check('the button follows focus to the next title', await page.evaluate(() => {
-    const p = document.querySelector('.trailer-pill').getBoundingClientRect();
-    const c = document.activeElement.getBoundingClientRect();
-    return !document.querySelector('.trailer-pill').hidden && p.left > c.left && p.right < c.right;
-  }));
 
   // ---- Catalog picker modal ----
   await page.evaluate(() => document.querySelector('.selector-bar .btn').focus());
@@ -331,6 +334,10 @@ function check(name, cond, info = '') {
 
   // ---- Open a movie detail ----
   await page.evaluate(() => document.querySelector('.meta-grid .meta-card').focus());
+  await key('Enter');
+  await page.waitForSelector('.modal .list-item');
+  await key('ArrowDown', 2);
+  check('Details is the last choice', (await focusedText()).startsWith('Details'), await focusedText());
   await key('Enter');
   await page.waitForSelector('.detail-title', { timeout: 10000 });
   check('detail screen shows title', (await page.locator('.detail-title').textContent()).includes('Mock Movie'));
@@ -426,6 +433,51 @@ function check(name, cond, info = '') {
   check('resume button appears on detail', (await page.locator('.screen:not(.hidden)').textContent()).includes('Resume'));
   await shot('08-detail-resume');
 
+  // ---- Resume replays the stream used last time; Other streams asks ----
+  const saved = Object.values(lib)[0] || {};
+  check('the stream is saved with the progress', (saved.source?.url || '').endsWith('/sample.webm') && saved.source.title === 'Mock HD',
+    JSON.stringify(saved.source || null));
+  // the sample is 30 s long: put the saved position where a resume seeks to
+  await page.evaluate(() => {
+    const lib = JSON.parse(localStorage.getItem('stv.library'));
+    for (const e of Object.values(lib)) e.time = 12;
+    localStorage.setItem('stv.library', JSON.stringify(lib));
+    return window.stremioTV.router.refresh();
+  });
+  check('Resume is focused', (await focusedText()).startsWith('Resume'), await focusedText());
+  await key('Enter');
+  await page.waitForSelector('#player-root:not(.hidden) video', { timeout: 10000 });
+  check('Resume starts playing without asking for a stream', (await page.locator('.modal').count()) === 0);
+  await page.waitForFunction(() => document.querySelector('#player-root video')?.currentTime > 12, { timeout: 15000 });
+  check('Resume continues from the saved position', true);
+  await key('Escape');
+  await page.waitForTimeout(300);
+  if (!(await page.evaluate(() => document.getElementById('player-root').classList.contains('hidden')))) await key('Escape');
+  await page.waitForTimeout(400);
+  await key('ArrowRight');
+  check('Other streams sits next to Resume', (await focusedText()) === 'Other streams', await focusedText());
+  await key('Enter');
+  await page.waitForSelector('.modal .list-item', { timeout: 10000 });
+  check('Other streams opens the stream list', (await page.locator('.modal .list-item').count()) >= 2);
+  await key('Escape');
+  await page.waitForTimeout(300);
+  // a saved link that has expired: the stream list comes up instead
+  await page.evaluate((base) => {
+    const lib = JSON.parse(localStorage.getItem('stv.library'));
+    for (const e of Object.values(lib)) e.source.url = `${base}/expired.webm`;
+    localStorage.setItem('stv.library', JSON.stringify(lib));
+    return window.stremioTV.router.refresh();
+  }, mockAddon.BASE);
+  check('Resume is focused again', (await focusedText()).startsWith('Resume'), await focusedText());
+  await key('Enter');
+  await page.waitForSelector('.modal .modal-hint', { timeout: 15000 });
+  check('an expired saved stream falls back to the stream list',
+    (await page.locator('.modal .modal-hint').textContent()).includes('no longer available')
+      && (await page.locator('.modal .list-item').count()) >= 2);
+  check('the player is closed behind it', await page.evaluate(() => document.getElementById('player-root').classList.contains('hidden')));
+  await key('Escape');
+  await page.waitForTimeout(300);
+
   // ---- Back to home; series flow ----
   await key('Escape');
   await page.waitForTimeout(300);
@@ -446,6 +498,14 @@ function check(name, cond, info = '') {
   await key('Enter');
   await page.waitForSelector('.episode-item', { timeout: 10000 });
   check('episode list renders', await page.locator('.episode-item').count() === 3);
+  const chipNames = await page.locator('.season-chip').allTextContents();
+  check('an announced season without air dates is not listed',
+    JSON.stringify(chipNames) === JSON.stringify(['Season 1', 'Season 2']), chipNames.join(' | '));
+  await page.waitForFunction(() => document.querySelector('.episode-thumb')?.style.backgroundImage.includes('backdrop.png'), undefined, { timeout: 5000 }).catch(() => {});
+  check('an episode whose still is missing shows the backdrop instead',
+    await page.evaluate(() => document.querySelector('.episode-thumb').style.backgroundImage.includes('backdrop.png')),
+    await page.evaluate(() => document.querySelector('.episode-thumb').style.backgroundImage));
+  check('episode stills have a size', await page.evaluate(() => document.querySelector('.episode-thumb').offsetHeight > 100));
   check('detail shows when the next episode airs',
     ((await page.locator('.detail-body .next-episode').textContent().catch(() => '')) || '').includes('S2 E3'),
     await page.locator('.detail-body .next-episode').textContent().catch(() => 'missing'));

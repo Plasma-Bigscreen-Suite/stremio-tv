@@ -11,7 +11,7 @@
 import { el, metaCard, toast, titleArt, factsRow, nextEpisodeLine } from '../ui.js';
 import { Storage } from '../storage.js';
 import { browsableCatalogs, getCatalog, catalogRequiredExtra, catalogSupportsExtra, genreOptions } from '../addons.js';
-import { playFlow, resumeFlow } from '../streams.js';
+import { playFlow, resumeFlow, resumesSavedStream } from '../streams.js';
 import { Nav } from '../nav.js';
 import { icon, iconSvg } from '../icons.js';
 import { backdropUrl, logoUrl, cachedMeta, preload, imdbId, nextEpisodeText, trailerIds } from '../art.js';
@@ -36,12 +36,15 @@ export async function render({ router }) {
   const playLabel = el('span');
   const playIcon = el('span', { class: 'btn-icon' });
   const playBtn = el('button', { class: 'focusable btn primary hero-play' }, playIcon, playLabel);
+  // Resume replays the stream used last time; this picks another one.
+  const streamsBtn = el('button', { class: 'focusable btn hero-streams' }, icon('layers'), 'Other streams');
+  streamsBtn.hidden = true;
   const detailsBtn = el('button', { class: 'focusable btn hero-details' }, icon('info'), 'Details');
   // shown for titles that list a trailer
   const trailerBtn = el('button', { class: 'focusable btn hero-trailer-btn' }, icon('play'), 'Trailer');
   trailerBtn.hidden = true;
   const heroContent = el('div', { class: 'hero-content hidden' },
-    artSlot, factsSlot, desc, el('div', { class: 'btn-row' }, playBtn, detailsBtn, trailerBtn));
+    artSlot, factsSlot, desc, el('div', { class: 'btn-row' }, playBtn, streamsBtn, detailsBtn, trailerBtn));
   const trailer = el('div', { class: 'hero-trailer' });
   // Down on the last row stays there rather than dropping onto the rail.
   const rows = el('div', { class: 'home-rows', 'data-scroll': 'start', 'data-nav-stop': 'down' });
@@ -72,6 +75,7 @@ export async function render({ router }) {
     else if (type === 'series') label = 'Episodes';
     playLabel.textContent = label;
     playIcon.innerHTML = iconSvg('play');
+    streamsBtn.hidden = !(entry && entry.time > 10 && resumesSavedStream(entry));
     heroContent.dataset.type = type;
     detailsBtn.dataset.id = meta.id;
     trailerBtn.hidden = !trailerIds(meta).length;
@@ -145,6 +149,15 @@ export async function render({ router }) {
       if (entry && entry.time > 10) await resumeFlow(await fullMeta(), entry);
       else if (type === 'series') router.push('detail', { type, id: meta.id, preview: meta });
       else await playFlow(await fullMeta(), null);
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  });
+  streamsBtn.addEventListener('click', async () => {
+    const { meta, entry } = hero;
+    if (!meta || !entry) return;
+    try {
+      await resumeFlow(await fullMeta(), entry, { pick: true });
     } catch (e) {
       toast(e.message, 'error');
     }
