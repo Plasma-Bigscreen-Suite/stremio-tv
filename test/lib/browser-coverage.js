@@ -9,6 +9,34 @@ const { pathToFileURL } = require('url');
 const ROOT = path.join(__dirname, '..', '..');
 let seq = 0;
 
+// The native shell injects one script: qwebchannel.js, a newline, bridge.js
+// and this sourceURL line (ShellBridge::injectScript). Its coverage is cut
+// down to the part that is native/bridge.js.
+const BRIDGE_URL = 'stremio-tv-bridge.js';
+const BRIDGE_SUFFIX = `\n//# sourceURL=${BRIDGE_URL}\n`;
+const BRIDGE_FILE = path.join(ROOT, 'native', 'bridge.js');
+
+// functions: V8 function coverage of the whole script; the first function is
+// the script itself, spanning [0, script length). Ranges are moved by the
+// offset of bridge.js and clipped to it; functions outside it are dropped.
+function bridgeFunctions(functions) {
+  const length = fs.readFileSync(BRIDGE_FILE, 'utf8').length;
+  const total = functions[0]?.ranges[0]?.endOffset;
+  const start = total - BRIDGE_SUFFIX.length - length;
+  if (!(start >= 0)) return null;
+  const out = [];
+  for (const fn of functions) {
+    const ranges = fn.ranges
+      .map((r) => ({ ...r, startOffset: Math.max(0, r.startOffset - start), endOffset: Math.min(length, r.endOffset - start) }))
+      .filter((r) => r.endOffset > r.startOffset);
+    // A function whose own extent is outside bridge.js is not part of it.
+    const [own] = fn.ranges;
+    if (fn !== functions[0] && (own.endOffset <= start || own.startOffset >= start + length)) continue;
+    if (ranges.length) out.push({ ...fn, ranges });
+  }
+  return out;
+}
+
 // http://127.0.0.1:<port>/ui/js/x.js (the test's static server) and
 // file:///…/ui/js/x.js (the native shell) -> file URL of the source, or null
 // for anything that is not a file of this repository.
@@ -32,11 +60,17 @@ function saveCoverage(entries) {
   // holds each URL once, so the loads go to separate files.
   const files = [];
   for (const entry of entries) {
-    const url = sourceUrl(entry.url);
-    if (!url) continue;
+    let url, functions = entry.functions;
+    if (entry.url === BRIDGE_URL) {
+      url = pathToFileURL(BRIDGE_FILE).href;
+      functions = bridgeFunctions(functions);
+    } else {
+      url = sourceUrl(entry.url);
+    }
+    if (!url || !functions) continue;
     let file = files.find((f) => !f.has(url));
     if (!file) files.push(file = new Map());
-    file.set(url, { scriptId: String(entry.scriptId || 0), url, functions: entry.functions });
+    file.set(url, { scriptId: String(entry.scriptId || 0), url, functions });
   }
   fs.mkdirSync(dir, { recursive: true });
   for (const file of files) {
@@ -46,4 +80,4 @@ function saveCoverage(entries) {
   return files.length;
 }
 
-module.exports = { saveCoverage, sourceUrl };
+module.exports = { saveCoverage, sourceUrl, bridgeFunctions, BRIDGE_SUFFIX };
