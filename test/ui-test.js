@@ -506,6 +506,13 @@ function check(name, cond, info = '') {
     await page.evaluate(() => document.querySelector('.episode-thumb').style.backgroundImage.includes('backdrop.png')),
     await page.evaluate(() => document.querySelector('.episode-thumb').style.backgroundImage));
   check('episode stills have a size', await page.evaluate(() => document.querySelector('.episode-thumb').offsetHeight > 100));
+  {
+    const before = await page.evaluateHandle(() => document.activeElement);
+    await page.evaluate(() => [...document.querySelectorAll('.season-chip')].pop().focus());
+    await key('ArrowRight');
+    check('Right on the last season stays on it', (await focusedText()) === 'Season 2', await focusedText());
+    await before.evaluate((node) => node.focus());
+  }
   check('detail shows when the next episode airs',
     ((await page.locator('.detail-body .next-episode').textContent().catch(() => '')) || '').includes('S2 E3'),
     await page.locator('.detail-body .next-episode').textContent().catch(() => 'missing'));
@@ -626,6 +633,175 @@ function check(name, cond, info = '') {
   check('nothing about the account is stored', await page.evaluate(() =>
     !Object.keys(localStorage).some((k) => /sessionKey|me@example\.com|secret/.test(localStorage.getItem(k)))));
   await shot('12-addons');
+
+  // ---- Like / dislike on the title page ----
+  const rating = (id) => page.evaluate((key) => JSON.parse(localStorage.getItem('stv.ratings') || '{}')[key]?.value || 0, `movie:${id}`);
+  await page.evaluate(() => window.stremioTV.router.show('detail', { type: 'movie', id: 'mock:movie2' }));
+  await page.waitForSelector('.screen:not(.hidden) .rate-btn');
+  await page.evaluate(() => document.querySelector('.screen:not(.hidden) .rate-btn[data-rating="1"]').focus());
+  await key('Enter');
+  check('Like is stored with the title\'s genres', (await rating('mock:movie2')) === 1
+    && await page.evaluate(() => JSON.parse(localStorage.getItem('stv.ratings'))['movie:mock:movie2'].genres.includes('Drama')));
+  check('the Like button shows it', await page.evaluate(() => document.activeElement.classList.contains('on')));
+  await key('ArrowRight');
+  await key('Enter');
+  check('Dislike replaces the like', (await rating('mock:movie2')) === -1);
+  await key('Enter');
+  check('pressing the rating again clears it', (await rating('mock:movie2')) === 0);
+  await key('ArrowLeft');
+  await key('Enter');
+  check('liked again', (await rating('mock:movie2')) === 1);
+  await shot('12-detail-liked');
+
+  // ---- For You: genre chips and ranked titles ----
+  await page.evaluate(() => document.querySelector('[data-screen="foryou"]').focus());
+  await key('Enter');
+  await page.waitForSelector('.foryou-screen .meta-card', { timeout: 10000 });
+  const fyChips = await page.locator('.foryou-chips .season-chip').allTextContents();
+  // Liked: Drama (Mock Movie 2). Watched: Action (Mock Movie 1), which counts for less.
+  check('For You offers Top picks and the genres, the liked one first',
+    JSON.stringify(fyChips) === JSON.stringify(['Top picks', 'Drama', 'Action']), fyChips.join(' | '));
+  const fyTitles = (await page.locator('.foryou-screen .meta-card').allTextContents()).map((t) => t.trim());
+  check('Top picks leads with the liked genre, best rated first',
+    fyTitles.slice(0, 6).join(',') === [10, 4, 14, 8, 12, 6].map((n) => `Mock Movie ${n}`).join(','), fyTitles.join(' | '));
+  check('titles already watched or rated are left out',
+    !fyTitles.includes('Mock Movie 1') && !fyTitles.includes('Mock Movie 2'), fyTitles.join(' | '));
+  check('focus starts on the recommendations', (await focusedClass()).includes('meta-card'), await focusedText());
+  await key('ArrowUp');
+  check('Up reaches the genre chips', (await focusedClass()).includes('season-chip'), await focusedText());
+  await key('ArrowRight');
+  await key('Enter');
+  await page.waitForFunction(() => document.querySelector('.foryou-chips .season-chip.active')?.textContent === 'Drama');
+  const dramaTitles = (await page.locator('.foryou-screen .meta-card').allTextContents()).map((t) => t.trim());
+  check('a genre chip shows that genre alone', dramaTitles.join(',') === [10, 4, 14, 8, 12, 6].map((n) => `Mock Movie ${n}`).join(',')
+    && (await focusedText()) === 'Drama', dramaTitles.join(' | '));
+  await shot('13-for-you');
+
+  // ---- Profiles: add one, it starts empty ----
+  const openProfiles = async () => {
+    await page.evaluate(() => document.querySelector('[data-action="profiles"]').focus());
+    await key('Enter');
+    await page.waitForSelector('.profile-gate');
+  };
+  const pressPin = async (keys) => { for (const k of keys) await key(k, 1, 60); await page.waitForTimeout(350); };
+  check('the rail shows the profile', (await page.locator('#sidebar-profile').textContent()) === 'Main');
+  await openProfiles();
+  check('Who\'s watching lists Main, Guest and Add profile',
+    JSON.stringify(await page.locator('.profile-tile .profile-name').allTextContents()) === JSON.stringify(['Main', 'Guest', 'Add profile']));
+  check('the current profile is focused', (await focusedText()).endsWith('Main'), await focusedText());
+  await shot('14-profiles');
+  await key('Escape');
+  check('Back leaves it when a profile is already in use', (await page.locator('.profile-gate').count()) === 0);
+  await openProfiles();
+  await page.evaluate(() => document.querySelector('[data-profile="add"]').focus());
+  await key('Enter');
+  await page.waitForSelector('.osk-rows');
+  await page.keyboard.type('Kid', { delay: 60 });
+  await page.evaluate(() => [...document.querySelectorAll('.osk-key')].find((k) => k.textContent.trim() === 'Done').click());
+  await page.waitForFunction(() => document.querySelectorAll('.profile-tile').length === 4);
+  check('the new profile is added and focused', (await focusedText()).endsWith('Kid'), await focusedText());
+  await key('Enter');
+  await page.waitForSelector('.home-screen');
+  await page.waitForTimeout(500);
+  check('entering it shows its name on the rail', (await page.locator('#sidebar-profile').textContent()) === 'Kid');
+  check('a new profile has no Continue Watching', !(await page.locator('.screen:not(.hidden)').textContent()).includes('Continue Watching'));
+  check('nor ratings', await page.evaluate(() => Object.keys(window.stremioTV.Storage.getRatings()).length === 0));
+  check('Main\'s progress is untouched', await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('stv.library') || '{}')).length > 0));
+  await page.evaluate(() => window.stremioTV.router.show('foryou'));
+  await page.waitForSelector('.foryou-screen .empty-note');
+  check('For You has nothing for it yet', (await page.locator('.foryou-screen').textContent()).includes('Watch something'));
+
+  // ---- PIN: four arrows; locks Main ----
+  await openProfiles();
+  await page.evaluate(() => [...document.querySelectorAll('.profile-gate .btn')].find((b) => b.textContent.includes('Manage')).focus());
+  await key('Enter');
+  await page.waitForSelector('.modal .list-item');
+  check('Manage asks which profile', (await page.locator('.modal .list-item .li-title').allTextContents()).join('|') === 'Main|Kid');
+  await key('Enter'); // Main
+  await page.waitForFunction(() => document.querySelector('.modal .modal-title')?.textContent === 'Main');
+  await key('ArrowDown');
+  check('a profile can be locked with a PIN', (await focusedText()).startsWith('Lock with a PIN'), await focusedText());
+  await key('Enter');
+  await page.waitForSelector('.pin-modal');
+  await pressPin(['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowLeft']);
+  await page.waitForFunction(() => document.querySelector('.pin-modal .modal-title')?.textContent === 'Enter it again');
+  await pressPin(['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowLeft']);
+  await page.waitForFunction(() => !document.querySelector('.pin-modal'));
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('stv.profiles')).find((p) => p.id === 'main').pin);
+  check('the PIN is stored hashed', /^[0-9a-f]{64}$/.test(stored || '') , String(stored).slice(0, 20));
+  check('Main shows a lock', (await page.locator('[data-profile="main"] .profile-lock').count()) === 1);
+  await page.evaluate(() => document.querySelector('[data-profile="main"]').focus());
+  await key('Enter');
+  await page.waitForSelector('.pin-modal');
+  await pressPin(['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight']);
+  await page.waitForFunction(() => !document.querySelector('.pin-modal'));
+  check('a wrong PIN does not let you in', (await page.locator('.profile-gate').count()) === 1
+    && (await page.locator('#sidebar-profile').textContent()) === 'Kid');
+  await key('Enter');
+  await page.waitForSelector('.pin-modal');
+  await key('Escape');
+  check('Back cancels the PIN prompt only', (await page.locator('.pin-modal').count()) === 0 && (await page.locator('.profile-gate').count()) === 1);
+
+  // ---- Guest: nothing remembered, no For You ----
+  await page.evaluate(() => document.querySelector('[data-profile="guest"]').focus());
+  await key('Enter');
+  await page.waitForSelector('.home-screen');
+  await page.waitForTimeout(400);
+  check('Guest is on the rail', (await page.locator('#sidebar-profile').textContent()) === 'Guest');
+  check('Guest has no For You tab', !(await page.locator('[data-screen="foryou"]').isVisible()));
+  await page.evaluate(() => {
+    window.stremioTV.Storage.saveProgress({ type: 'movie', id: 'mock:movie9', name: 'Mock Movie 9', time: 20, duration: 30 });
+    window.stremioTV.Storage.addSearchHistory('guest query');
+  });
+  check('Guest saves no watch progress or searches', await page.evaluate(() =>
+    Object.keys(window.stremioTV.Storage.getLibrary()).length === 0 && window.stremioTV.Storage.getSearchHistory().length === 0
+      && !Object.keys(localStorage).some((k) => (localStorage.getItem(k) || '').includes('mock:movie9') || (localStorage.getItem(k) || '').includes('guest query'))));
+  await page.evaluate(() => window.stremioTV.router.show('detail', { type: 'movie', id: 'mock:movie3' }));
+  await page.waitForSelector('.screen:not(.hidden) .detail-title');
+  check('Guest gets no Like / Dislike', (await page.locator('.screen:not(.hidden) .rate-btn').count()) === 0);
+
+  // ---- With a locked profile, the app starts at Who's watching ----
+  await page.reload();
+  await page.waitForSelector('.profile-gate');
+  check('start-up asks who is watching', (await page.locator('#screens .screen').count()) === 0);
+  await key('Escape');
+  await page.waitForTimeout(300);
+  check('Back does not get past it', (await page.locator('.profile-gate').count()) === 1 && (await page.locator('#screens .screen').count()) === 0);
+  await page.keyboard.type('x');
+  await page.waitForTimeout(300);
+  check('nor does typing (type-to-search)', (await page.locator('#screens .screen').count()) === 0);
+  await page.evaluate(() => document.querySelector('[data-profile="main"]').focus());
+  await key('Enter');
+  await page.waitForSelector('.pin-modal');
+  await pressPin(['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowLeft']);
+  await page.waitForSelector('.home-screen');
+  await page.waitForTimeout(500);
+  check('the right PIN opens Main, with its Continue Watching', (await page.locator('#sidebar-profile').textContent()) === 'Main'
+    && (await page.locator('.screen:not(.hidden)').textContent()).includes('Continue Watching'));
+
+  // ---- Deleting a profile removes its data ----
+  await page.evaluate(() => {
+    const kid = window.stremioTV.Profiles.list().find((p) => p.name === 'Kid');
+    localStorage.setItem(`stv.p.${kid.id}.library`, JSON.stringify({ 'movie:x': { type: 'movie', id: 'x', time: 20, duration: 30 } }));
+  });
+  await openProfiles();
+  await page.evaluate(() => [...document.querySelectorAll('.profile-gate .btn')].find((b) => b.textContent.includes('Manage')).focus());
+  await key('Enter');
+  await page.waitForSelector('.modal .list-item');
+  await key('ArrowDown');
+  await key('Enter'); // Kid
+  await page.waitForFunction(() => document.querySelector('.modal .modal-title')?.textContent === 'Kid');
+  await page.evaluate(() => [...document.querySelectorAll('.modal .list-item')].find((b) => b.textContent.includes('Delete')).focus());
+  await key('Enter');
+  await page.waitForFunction(() => document.querySelector('.modal .modal-title')?.textContent.startsWith('Delete Kid'));
+  await key('ArrowDown');
+  await key('Enter');
+  await page.waitForFunction(() => document.querySelectorAll('.profile-tile').length === 3);
+  check('a deleted profile and its data are gone', await page.evaluate(() =>
+    window.stremioTV.Profiles.list().length === 1 && !Object.keys(localStorage).some((k) => k.startsWith('stv.p.'))));
+  check('Main cannot be deleted', await page.evaluate(() => window.stremioTV.Profiles.remove('main') === false));
+  await key('Escape');
+  await page.waitForTimeout(300);
 
   // ---- Exit confirm on Home ----
   await page.evaluate(() => document.querySelector('[data-screen="home"]').focus());

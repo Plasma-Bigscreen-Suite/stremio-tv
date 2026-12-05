@@ -250,6 +250,7 @@ export async function render({ router }) {
           if (next) art.append(el('div', { class: 'card-badge', text: next }));
           if (imdbId(entry) || !m.background) return;
           art.dataset.bg = m.background;
+          art._bgChain = [m.background];
           if (art.style.backgroundImage) art.style.backgroundImage = `url("${m.background}")`;
         });
       }

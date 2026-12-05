@@ -23,7 +23,7 @@ remote: arrow keys, OK, and Back are all you need.
 
 - **Always fullscreen** — a kiosk-style window; if the compositor drops fullscreen it re-enters it.
 - **100% arrow-key navigable** — a spatial-navigation engine drives every screen; nothing needs a pointer.
-- **Nav rail** — press **Left** from anywhere to reach Search / Home / Discover / Library / Add-ons / Settings.
+- **Nav rail** — press **Left** from anywhere to reach Search / Home / Discover / For You / Library / Add-ons / Settings / Profile.
 - **Full addon support** — install any addon by manifest URL (AIOStreams, Torrentio, Cinemeta, …) or
   **import your addon collection from your Stremio account**.
 - **YouTube-TV-style player**:
@@ -47,6 +47,16 @@ remote: arrow keys, OK, and Back are all you need.
 - **Continue Watching** — progress is stored locally; resume from Home, Library, or the title page.
   Resume goes straight back into the stream you were watching; **Other streams** next to it
   picks a different one (and comes up by itself if that stream is gone).
+- **Profiles** — each profile has its own Continue Watching, library, ratings and search history.
+  Pick one from the **Profile** entry in the nav rail; with more than one profile (or a locked
+  one) the app asks **Who's watching?** at start-up. A profile can be locked with a **PIN of four
+  arrow presses** on the remote (**Manage profiles**). The PIN keeps other people in the house
+  out of a profile; it is not encryption. **Guest** saves nothing: no watch progress, no ratings,
+  no search history.
+- **For You** — recommendations from what the profile watched and how it rated it. **Like** or
+  **Dislike** a title on its page; For You weighs the genres of what you finished, liked or
+  disliked and ranks catalog titles you haven't seen. Pick a genre chip to see only that genre.
+  Everything is worked out on the box. Guest has no For You.
 - **Makes room for other apps** — switching to another app pauses playback and closes the audio
   device, so the app in front has the speakers, Dolby/DTS passthrough included.
 - **Subtitles** — embedded tracks plus subtitle addons (e.g. OpenSubtitles), with adjustable size.
