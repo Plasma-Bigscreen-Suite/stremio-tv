@@ -22,6 +22,11 @@ public:
     Q_INVOKABLE void setReady(bool ready);
     Q_INVOKABLE void publish(const QVariantMap &state);
     Q_INVOKABLE void complete(const QString &id, const QVariantMap &response);
+    // The last state the renderer published; empty while it is not ready.
+    const QVariantMap &media() const { return state_; }
+    // Starts a renderer command for a caller inside the process (MPRIS): the same path as
+    // Execute, with nobody to answer. "focus" raises the window. Dropped while not ready or busy.
+    void dispatch(const QString &command, const QVariantMap &arguments = {});
 
 public slots:
     QString Execute(const QString &payload);
@@ -30,6 +35,8 @@ signals:
     void requested(const QVariantMap &request);
     void focusRequested();
     void cancelled(const QString &id);
+    // After publish() or setReady() wrote the state. Not exported on D-Bus.
+    void mediaChanged();
 
 private:
     struct Pending { QJsonObject request; QList<QDBusMessage> replies; };
@@ -42,4 +49,5 @@ private:
     QVariantMap snapshot() const;
     QString answer(const QString &id, const QVariantMap &body) const;
     void remember(const QString &id, const QJsonObject &request, const QString &response);
+    void begin(const QString &id, const QJsonObject &request, const QList<QDBusMessage> &replies);
 };

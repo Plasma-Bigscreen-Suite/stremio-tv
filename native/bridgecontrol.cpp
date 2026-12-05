@@ -3,7 +3,9 @@
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTimer>
+#include <QUuid>
 #include <cmath>
 
 namespace {
@@ -93,15 +95,29 @@ QString BridgeControl::Execute(const QString &payload) {
     if (!pending_.isEmpty()) return error("busy", "Another application command is in progress");
     if (!calledFromDBus()) return error("invalid_request", "Use the local D-Bus endpoint");
     setDelayedReply(true);
-    pending_.insert(id, {req, {message()}});
+    begin(id, req, {message()});
+    return {};
+}
+
+void BridgeControl::begin(const QString &id, const QJsonObject &request, const QList<QDBusMessage> &replies) {
+    pending_.insert(id, {request, replies});
     QTimer::singleShot(20000, this, [this, id] {
         if (pending_.contains(id)) {
             emit cancelled(id);
             complete(id, failure("command_timeout", "Renderer did not acknowledge the command"));
         }
     });
-    emit requested(req.toVariantMap());
-    return {};
+    emit requested(request.toVariantMap());
+}
+
+void BridgeControl::dispatch(const QString &command, const QVariantMap &arguments) {
+    if (command == QLatin1String("focus")) { emit focusRequested(); return; }
+    if (!ready_ || !pending_.isEmpty()) return;
+    QJsonObject request = QJsonObject::fromVariantMap(arguments);
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    request.insert("id", id);
+    request.insert("command", command);
+    begin(id, request, {});
 }
 
 void BridgeControl::complete(const QString &id, const QVariantMap &response) {
@@ -123,9 +139,12 @@ void BridgeControl::setReady(bool ready) {
             complete(id, failure("not_ready", "Application renderer became unavailable"));
         }
     }
+    emit mediaChanged();
 }
 
 void BridgeControl::publish(const QVariantMap &state) {
+    // Runs when publish returns, after state_ was replaced.
+    const auto announce = qScopeGuard([this] { emit mediaChanged(); });
     QVariantMap clean;
     for (const char *key : {"title", "episode", "poster", "type", "imdb_id", "content_id", "video_id"}) {
         const QString value = state.value(key).toString();
