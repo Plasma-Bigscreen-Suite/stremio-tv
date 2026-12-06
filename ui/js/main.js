@@ -2,9 +2,10 @@
 // addon install.
 
 import { Nav } from './nav.js';
-import { el, toast, closeTopModal, hasOpenModal, confirmModal } from './ui.js';
+import { toast, closeTopModal, hasOpenModal, confirmModal } from './ui.js';
 import { installedAddons, installDefaultAddons } from './addons.js';
-import { Storage } from './storage.js';
+import { Storage, Profiles } from './storage.js';
+import { chooseProfile } from './profiles.js';
 import { isPlayerOpen } from './player.js';
 import { initHomeAssistant } from './homeassistant.js';
 import { initBridgeControl } from './bridgecontrol.js';
@@ -15,13 +16,14 @@ import * as discover from './screens/discover.js';
 import * as search from './screens/search.js';
 import * as detail from './screens/detail.js';
 import * as library from './screens/library.js';
+import * as foryou from './screens/foryou.js';
 import * as addons from './screens/addons.js';
 import * as settings from './screens/settings.js';
 import * as homeassistant from './screens/homeassistant.js';
 
 const MOTION_DELAY_MS = 4000;
 
-const SCREENS = { home, discover, search, detail, library, addons, settings, homeassistant };
+const SCREENS = { home, discover, search, detail, library, foryou, addons, settings, homeassistant };
 const container = document.getElementById('screens');
 const sidebar = document.getElementById('sidebar');
 
@@ -105,24 +107,37 @@ function markSidebar(name) {
 }
 
 function wireSidebar() {
-  sidebar.querySelectorAll('.sidebar-item').forEach((b) => {
+  sidebar.querySelectorAll('.sidebar-item[data-screen]').forEach((b) => {
     b.addEventListener('click', () => router.show(b.dataset.screen));
   });
+  sidebar.querySelector('[data-action="profiles"]').addEventListener('click', () => switchProfile());
+}
+
+// The rail shows whose profile it is; Guest has no For You.
+function showProfile() {
+  const profile = Profiles.active();
+  document.getElementById('sidebar-profile').textContent = profile.name;
+  sidebar.querySelector('[data-screen="foryou"]').hidden = !!profile.guest;
+}
+
+// "Who's watching?": at start-up when there is a choice to make (required),
+// and from the rail at any time. Everything on screen belongs to a profile,
+// so a change starts over from Home.
+async function switchProfile({ required = false } = {}) {
+  const before = Profiles.active().id;
+  const chosen = await chooseProfile({ required });
+  showProfile();
+  if (required || (chosen && chosen.id !== before) || Profiles.active().id !== before) await router.show('home');
 }
 
 // Type-anywhere search: pressing a printable key on any screen (outside the
-// player, menus, and the on-screen keyboard, which register their own
+// player, menus, the on-screen keyboard and Search itself, which register their own
 // higher-priority handlers) jumps straight into Search with that character.
 function typeToSearch(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return false;
   if (e.key.length !== 1 || e.key === ' ') return false;
   if (hasOpenModal() || isPlayerOpen()) return false;
-  const active = document.querySelector('#screens .screen:not(.hidden)');
-  if (active && active._openSearchKeyboard) {
-    active._openSearchKeyboard(e.key);
-  } else {
-    router.show('search', { autoOpen: true, initialQuery: e.key });
-  }
+  router.show('search', { autoOpen: true, initialQuery: e.key });
   return true;
 }
 
@@ -151,13 +166,19 @@ async function boot() {
     }
   }
 
-  await router.show('home');
+  // One unlocked profile: straight in. Otherwise ask who is watching first.
+  if (Profiles.startup()) {
+    await router.show('home');
+    showProfile(); // after Home: touching the rail first would draw focus to it
+  } else {
+    await switchProfile({ required: true });
+  }
   initBridgeControl(router);
   // Focus animations wait until startup has settled (see .motion in tv.css).
   setTimeout(() => document.documentElement.classList.add('motion'), MOTION_DELAY_MS);
 }
 
-window.stremioTV = { router, Storage }; // handy for debugging from devtools
+window.stremioTV = { router, Storage, Profiles }; // handy for debugging from devtools
 // The native Qt shell builds window.shell asynchronously over QWebChannel.
 // Don't wait forever if the bridge never comes up: boot with HTML5 playback.
 Promise.race([

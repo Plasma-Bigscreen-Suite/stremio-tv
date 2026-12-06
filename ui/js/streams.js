@@ -6,7 +6,7 @@ import { el, toast, openModal } from './ui.js';
 import { Nav } from './nav.js';
 import { getStreams, resolveStreamUrl, streamUnplayableReason } from './addons.js';
 import { openPlayer } from './player.js';
-import { Storage } from './storage.js';
+import { listedVideos } from './art.js';
 
 function videoLabel(video) {
   if (!video) return null;
@@ -19,9 +19,11 @@ function videoLabel(video) {
 
 function nextVideoOf(meta, video) {
   if (!meta?.videos || !video) return null;
-  const idx = meta.videos.findIndex((v) => v.id === video.id);
-  if (idx < 0 || idx + 1 >= meta.videos.length) return null;
-  return meta.videos[idx + 1];
+  // Placeholder seasons are not something to continue into.
+  const videos = listedVideos(meta);
+  const idx = videos.findIndex((v) => v.id === video.id);
+  if (idx < 0 || idx + 1 >= videos.length) return null;
+  return videos[idx + 1];
 }
 
 function streamLabel(addon, stream) {
@@ -141,23 +143,41 @@ function startPlayback(meta, video, entry, { resumeTime } = {}) {
     toast('This stream has no playable URL', 'error');
     return;
   }
-  const next = nextVideoOf(meta, video);
-  const binge = stream.behaviorHints?.bingeGroup || null;
-  openPlayer({
+  play(meta, video, {
     url,
+    title: stream.name || addon.manifest.name,
+    bingeGroup: stream.behaviorHints?.bingeGroup || null,
+  }, { resumeTime });
+}
+
+// source: { url, title, bingeGroup } — what was picked, and what Resume
+// plays again (it is saved with the watch progress).
+function play(meta, video, source, { resumeTime, onFail } = {}) {
+  openPlayer({
+    url: source.url,
     meta,
     videoId: video ? video.id : null,
     videoLabel: videoLabel(video),
-    streamTitle: stream.name || addon.manifest.name,
+    streamTitle: source.title,
+    source,
     resumeTime,
-    nextVideo: next,
-    onNext: (nextVideo) => playFlow(meta, nextVideo, { preferBinge: binge }),
+    nextVideo: nextVideoOf(meta, video),
+    onNext: (nextVideo) => playFlow(meta, nextVideo, { preferBinge: source.bingeGroup }),
     onSwitchStream: (time, hint) => playFlow(meta, video, { resumeTime: time, hint }),
+    onFail,
   });
 }
 
-// Resume helper used by Continue Watching rows.
-export async function resumeFlow(meta, entry) {
+// True when Resume would start right away, on the stream used last time.
+export function resumesSavedStream(entry) {
+  const finished = entry?.duration && entry.time >= entry.duration * 0.95;
+  return !!entry?.source?.url && !finished;
+}
+
+// Resume, from Continue Watching and the Resume buttons: straight back into
+// the stream that was playing, without asking. `pick` shows the stream list
+// instead; so does a saved stream that no longer plays (links expire).
+export async function resumeFlow(meta, entry, { pick = false } = {}) {
   let video = null;
   if (entry.videoId && meta.videos) {
     video = meta.videos.find((v) => v.id === entry.videoId) || null;
@@ -165,9 +185,18 @@ export async function resumeFlow(meta, entry) {
   const finished = entry.duration && entry.time >= entry.duration * 0.95;
   if (finished && video) {
     const next = nextVideoOf(meta, video);
-    if (next) return await playFlow(meta, next);
+    if (next) return await playFlow(meta, next, { preferBinge: pick ? null : entry.source?.bingeGroup });
   }
-  return await playFlow(meta, video, { resumeTime: finished ? 0 : entry.time });
+  const resumeTime = finished ? 0 : entry.time;
+  if (!pick && resumesSavedStream(entry)) {
+    if (activeFlow) return { status: 'busy' };
+    play(meta, video, entry.source, {
+      resumeTime,
+      onFail: () => playFlow(meta, video, { resumeTime, hint: 'The stream you watched last time is no longer available. Pick another one.' }),
+    });
+    return { status: 'playing_requested' };
+  }
+  return await playFlow(meta, video, { resumeTime });
 }
 
 export { videoLabel, nextVideoOf };

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(StremioTVNative VERSION 0.8.1 LANGUAGES CXX)
+project(StremioTVNative VERSION 0.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,6 +24,7 @@ qt_add_qml_module(stremio-tv-native
         shellbridge.cpp shellbridge.h
         embedreferrer.cpp embedreferrer.h
         bridgecontrol.cpp bridgecontrol.h
+        mpris.cpp mpris.h
         homeassistant.cpp homeassistant.h
         phonesetup.cpp phonesetup.h
         third_party/qrcodegen/qrcodegen.cpp third_party/qrcodegen/qrcodegen.hpp
@@ -42,6 +43,26 @@ target_link_libraries(stremio-tv-native PRIVATE
 if(TARGET Qt6::DBus)
     target_link_libraries(stremio-tv-native PRIVATE Qt6::DBus)
     target_compile_definitions(stremio-tv-native PRIVATE STREMIO_TV_HAVE_DBUS)
+endif()
+
+# Test builds only (native/dev/run-tests.sh with COVERAGE=ON): gcov counters,
+# written when the process ends.
+option(STREMIO_TV_COVERAGE "Instrument the shell for line coverage" OFF)
+set(STREMIO_TV_OWN_SOURCES mpvcontroller.cpp mpvitem.cpp shellbridge.cpp embedreferrer.cpp
+    bridgecontrol.cpp mpris.cpp homeassistant.cpp phonesetup.cpp)
+if(STREMIO_TV_COVERAGE)
+    target_compile_options(stremio-tv-native PRIVATE --coverage -O0 -fprofile-update=atomic)
+    target_link_options(stremio-tv-native PRIVATE --coverage)
+    target_compile_definitions(stremio-tv-native PRIVATE STREMIO_TV_COVERAGE)
+    # Our sources neither throw nor catch. Without exceptions the compiler emits no clean-up
+    # blocks for them, which gcov would count as lines that no test can reach.
+    set_source_files_properties(main.cpp ${STREMIO_TV_OWN_SOURCES} PROPERTIES COMPILE_OPTIONS -fno-exceptions)
+endif()
+
+# The Qt Test programs in tests/ (native/dev/run-tests.sh unit|component). Never in the Flatpak.
+option(STREMIO_TV_TESTS "Build the Qt Test programs" OFF)
+if(STREMIO_TV_TESTS)
+    add_subdirectory(tests)
 endif()
 
 include(GNUInstallDirs)

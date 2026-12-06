@@ -1,0 +1,660 @@
+// End-to-end test of the native Qt shell: launches the real binary (Qt Quick
+// + WebEngine + libmpv), attaches over Chromium's remote debugging protocol,
+// and drives it with remote keys against the local mock addon. Playback is
+// verified through mpv's own properties, and SHOTS=1 saves composited window
+// grabs (video included) to test/shots/native-*.png.
+//
+//   NATIVE_BIN=native/build/stremio-tv-native node test/run-level.js integration
+//
+// Needs a display (Wayland or X11). In Docker: native/dev/run-tests.sh.
+// With mosquitto installed (the dev container), also tests the Home Assistant
+// MQTT link against a real broker.
+
+const path = require('path');
+const fs = require('fs');
+const { spawn, execFile } = require('child_process');
+const { randomUUID } = require('crypto');
+const { CdpPage } = require('../lib/cdp-page.js');
+const { PNG } = require('playwright-core/lib/utilsBundle');
+const mockAddon = require('../lib/mock-addon.js');
+const ha = require('../lib/ha-helpers.js');
+const { flow } = require('../lib/flow.js');
+const { saveCoverage } = require('../lib/browser-coverage.js');
+
+const BIN = process.env.NATIVE_BIN || path.join(__dirname, '..', '..', 'native', 'build', 'stremio-tv-native');
+const CDP_PORT = Number(process.env.CDP_PORT || 9333);
+const SHOT_DIR = process.env.SHOT_DIR || path.join(__dirname, '..', 'shots');
+// The host ui/js/trailer.js embeds trailers from.
+const EMBED_HOST = 'www.youtube-nocookie.com';
+
+// Shared memory in use (Chromium and PulseAudio keep buffers there; a container has 64 MB).
+function shmUsage() {
+  try {
+    const st = fs.statfsSync('/dev/shm');
+    const mb = (blocks) => Math.round(blocks * st.bsize / 1048576);
+    const files = fs.readdirSync('/dev/shm').length;
+    return `/dev/shm: ${mb(st.blocks - st.bfree)} of ${mb(st.blocks)} MB used, ${files} files`;
+  } catch (e) { return `/dev/shm: ${e.message}`; }
+}
+
+async function waitFor(fn, { timeout = 15000, interval = 200 } = {}) {
+  const end = Date.now() + timeout;
+  for (;;) {
+    try { const v = await fn(); if (v) return v; } catch { /* retry */ }
+    if (Date.now() > end) return null;
+    await new Promise((r) => setTimeout(r, interval));
+  }
+}
+
+// Records a PulseAudio source for `ms` and returns the loudest 16-bit sample.
+function recordPeak(source, ms) {
+  return new Promise((resolve) => {
+    const rec = spawn('parec', ['-d', source, '--format=s16le', '--rate=48000', '--channels=2', '--raw'],
+      { stdio: ['ignore', 'pipe', 'ignore'] });
+    let peak = 0;
+    let rest = Buffer.alloc(0); // a sample split across chunks
+    rec.stdout.on('data', (chunk) => {
+      const buf = Buffer.concat([rest, chunk]);
+      const end = buf.length & ~1;
+      for (let i = 0; i < end; i += 2) peak = Math.max(peak, Math.abs(buf.readInt16LE(i)));
+      rest = buf.subarray(end);
+    });
+    rec.on('error', () => resolve(0));
+    setTimeout(() => { rec.kill(); resolve(peak); }, ms);
+  });
+}
+
+flow('native shell end to end', async ({ check, cleanup }) => {
+  const addon = mockAddon.createServer().listen(mockAddon.PORT);
+  cleanup(() => new Promise((resolve) => { addon.closeAllConnections?.(); addon.close(() => resolve()); }));
+  fs.mkdirSync(SHOT_DIR, { recursive: true });
+
+  const app = spawn(BIN, [], {
+    env: {
+      ...process.env,
+      STREMIO_TV_TEST: '1',
+      QTWEBENGINE_REMOTE_DEBUGGING: `127.0.0.1:${CDP_PORT}`,
+      // A container's /dev/shm is 64 MB. Chromium keeps its shared memory there (compositor
+      // frames, and a 2 MB pipe per file:// load), and a page reload ran it out: module loads
+      // then failed with net::ERR_FAILED, or the web process was killed. The flag moves that
+      // memory to /tmp; outside a container it changes nothing that matters.
+      QTWEBENGINE_CHROMIUM_FLAGS: `${process.env.QTWEBENGINE_CHROMIUM_FLAGS || ''} --disable-dev-shm-usage`.trim(),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const appLog = [];
+  const onOutput = (d) => {
+    for (const line of String(d).split('\n')) {
+      if (!line.trim()) continue;
+      appLog.push(line);
+      if (process.env.VERBOSE || /\[mpv\]|GL:|error|Error|ERROR|FATAL|FAIL|terminated/.test(line)) console.log('  app:', line);
+    }
+  };
+  app.stdout.on('data', onOutput);
+  app.stderr.on('data', onOutput);
+  let appExited = false;
+  let stopping = false;
+  let page = null;
+  app.on('exit', (code, signal) => {
+    appExited = true;
+    console.log(`  app exited (${code ?? signal})`);
+    // Exiting on its own would leave the test waiting on a dead DevTools
+    // socket: closing it fails whatever the test is waiting for.
+    if (!stopping) {
+      console.log('\n--- last app log lines ---\n' + appLog.slice(-40).join('\n'));
+      page?.close(new Error(`the app exited during the test (${code ?? signal})`));
+    }
+  });
+  cleanup(() => { if (!appExited) app.kill('SIGKILL'); });
+
+  let lastConnectError = null;
+  page = await waitFor(() => CdpPage.connect(CDP_PORT, 'index.html')
+    .catch((e) => { lastConnectError = e; return null; }), { timeout: 30000, interval: 500 });
+  if (!page) {
+    console.log(appLog.slice(-30).join('\n'));
+    throw new Error(`could not attach to the native app over CDP: ${lastConnectError?.message}`);
+  }
+  cleanup(() => page.close());
+  const pageErrors = [];
+  page.onPageError((msg) => { console.log('PAGE ERROR:', msg); pageErrors.push(msg); });
+  // The UI's JavaScript coverage, as Chromium measures it; kept whenever the
+  // page is about to be replaced and at the end.
+  const measured = !!process.env.NODE_V8_COVERAGE;
+  if (measured) await page.startCoverage();
+  const keepCoverage = async () => { if (measured) saveCoverage(await page.takeCoverage()); };
+
+  const key = async (k, times = 1, delay = 150) => {
+    for (let i = 0; i < times; i++) { await page.keyboard.press(k); await page.waitForTimeout(delay); }
+  };
+  const focusedText = () => page.evaluate(() => document.activeElement?.textContent?.trim().slice(0, 60) || '');
+  const mpvGet = (name) => page.evaluate((n) => window.shell.mpv.get(n), name);
+  const playerClass = (c) => page.evaluate((cls) => document.getElementById('player-root').classList.contains(cls), c);
+  const shot = async (name) => {
+    const file = path.join(SHOT_DIR, `native-${name}.png`);
+    const ok = await page.evaluate((p) => window.shell.saveScreenshot(p), file);
+    if (!ok) console.log(`  (screenshot ${name} failed)`);
+    return ok ? file : null;
+  };
+  // The sample is SMPTE-style colour bars: in a correct frame the red and the
+  // blue bar each cover about a sixth of the window. A stale UI frame over the
+  // video, a black frame or a green (chroma-less) frame all score ~0.
+  const barShares = (file) => {
+    const png = PNG.sync.read(fs.readFileSync(file));
+    let red = 0, blue = 0, total = 0;
+    for (let y = 0; y < png.height; y += 4) {
+      for (let x = 0; x < png.width; x += 4) {
+        const i = (y * png.width + x) * 4;
+        const [r, g, b] = [png.data[i], png.data[i + 1], png.data[i + 2]];
+        if (r > 180 && g < 90 && b < 90) red++;
+        if (b > 180 && r < 90 && g < 90) blue++;
+        total++;
+      }
+    }
+    return { red: red / total, blue: blue / total };
+  };
+
+  // ---- Bridge ----
+  await page.waitForFunction(() => window.shell && window.shell.isNative, undefined, { timeout: 15000 });
+  await check('native bridge exposes window.shell', true);
+  await check('embedded mpv is available', await page.evaluate(() => !!window.shell.mpv));
+
+  // Let the first start finish before reloading: it installs the default addons over the
+  // network (up to 15 s each) and then renders Home. Reloading in the middle aborts that, and
+  // the old page could still write its addons over the ones seeded below.
+  await check('first start finishes', !!await waitFor(() => page.evaluate(() => localStorage.getItem('stv.firstRunDone') === '1'
+    && !!window.stremioTV?.router && !!document.querySelector('#screens .screen')), { timeout: 45000, interval: 250 }));
+
+  // Seed the mock addon + skip first run, then reload into it.
+  console.log('  ' + shmUsage());
+  const manifest = await (await fetch(`${mockAddon.BASE}/manifest.json`)).json();
+  await page.evaluate(([m, base]) => {
+    localStorage.clear();
+    localStorage.setItem('stv.addons', JSON.stringify([{ transportUrl: base + '/manifest.json', manifest: m }]));
+    localStorage.setItem('stv.firstRunDone', '1');
+    window.__beforeMockReload = true;
+  }, [manifest, mockAddon.BASE]);
+  await keepCoverage();
+  await page.reload();
+  await page.waitForFunction(() => !window.__beforeMockReload && !!window.shell?.bridge && !!window.stremioTV?.router)
+    .catch(async (e) => {
+      // Say what the reloaded page is missing before giving up.
+      const state = await page.evaluate(() => ({
+        beforeReload: !!window.__beforeMockReload, readyState: document.readyState, url: location.href,
+        qt: typeof qt, transport: typeof qt !== 'undefined' && !!window.qt.webChannelTransport,
+        shellReady: !!window.shellReady, shell: !!window.shell, bridge: !!window.shell?.bridge,
+        stremioTV: !!window.stremioTV, screens: document.querySelectorAll('.screen').length,
+        navigation: performance.getEntriesByType('navigation').map((n) => `${n.type} ${Math.round(n.duration)}ms`),
+        resources: performance.getEntriesByType('resource').filter((r) => r.name.startsWith('file:'))
+          .map((r) => `${r.name.split('/').pop()} ${Math.round(r.duration)}ms`).join(' '),
+      })).catch((err) => `evaluate failed: ${err.message}`);
+      console.log('  ' + shmUsage());
+      console.log('browser log:\n  ' + page.log.join('\n  '));
+      console.log('after reload:', JSON.stringify(state));
+      console.log('--- last app log lines ---\n' + appLog.slice(-60).join('\n'));
+      throw e;
+    });
+  await page.waitForSelector('.meta-card', { timeout: 15000 });
+  await page.waitForTimeout(500);
+  await check('home renders the mock catalog', await page.count('h2.row-title') >= 2);
+  await shot('01-home');
+
+  // ---- Remote navigation still works in WebEngine ----
+  const before = await focusedText();
+  await key('ArrowRight');
+  await check('ArrowRight moves focus', before !== (await focusedText()));
+  await key('ArrowLeft');
+
+  // ---- Detail -> streams -> play via mpv ----
+  await page.evaluate(() => document.querySelector('.meta-card').focus());
+  await key('Enter');
+  await page.waitForSelector('.detail-title', { timeout: 10000 });
+  await check('detail screen opens', (await page.text('.detail-title')).includes('Mock'));
+  await key('Enter');
+  await page.waitForSelector('.modal .list-item', { timeout: 10000 });
+  await key('Enter'); // first stream: the playable sample
+  const playing = await waitFor(async () => (await mpvGet('time-pos')) > 0.5, { timeout: 20000 });
+  await check('mpv is playing the stream', !!playing, `time-pos=${await mpvGet('time-pos')}`);
+  await check('page is transparent over the video',
+    await page.evaluate(() => document.documentElement.classList.contains('native-video-playing')));
+  await check('mpv picked a video output', !!(await mpvGet('video-params')), JSON.stringify(await mpvGet('video-params') || {}).slice(0, 90));
+  await check('no HTML <video> element is used', await page.count('#player-root video') === 0);
+  await page.waitForTimeout(1500);
+  const playingShot = await shot('02-playing');
+  // Overlay is hidden in lean-back mode: the centre must be mpv's video.
+  const bars = playingShot ? barShares(playingShot) : { red: 0, blue: 0 };
+  await check('video is visible through the transparent UI', bars.red > 0.1 && bars.blue > 0.1,
+    `red bar ${Math.round(bars.red * 100)}%, blue bar ${Math.round(bars.blue * 100)}%`);
+
+  // ---- Audio reaches the sound server (dev container: PulseAudio null sink) ----
+  const sink = process.env.STREMIO_TV_AUDIO_SINK;
+  if (sink) {
+    await check('mpv outputs to PulseAudio', (await mpvGet('current-ao')) === 'pulse', String(await mpvGet('current-ao')));
+    const peak = await recordPeak(`${sink}.monitor`, 1500);
+    await check('playback is audible on the sink', peak > 500, `peak ${peak}/32767`);
+  } else {
+    console.log('SKIP  audio checks (no STREMIO_TV_AUDIO_SINK)');
+  }
+
+  // ---- OK pauses / resumes ----
+  await key('Enter');
+  await check('OK pauses mpv', await waitFor(() => mpvGet('pause'), { timeout: 3000 }));
+  await key('Enter');
+  await check('OK resumes mpv', await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 3000 }));
+
+  // ---- Window blur pauses (focus-loss behaviour) ----
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await check('losing focus pauses mpv', await waitFor(() => mpvGet('pause'), { timeout: 3000 }));
+  await check('paused overlay shows', await playerClass('show-controls'));
+  // The app now in front needs the speakers: mpv must let go of the device.
+  await check('losing focus closes the audio output', await waitFor(async () => !(await mpvGet('current-ao')), { timeout: 3000 }),
+    `current-ao=${await mpvGet('current-ao')}`);
+  await shot('03-paused-overlay');
+  await key('Enter'); // focused Play button
+  await check('OK on Play resumes', await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 3000 }));
+  await check('resuming reopens the audio output', await waitFor(async () => (await mpvGet('current-ao')) === 'pulse', { timeout: 5000 }),
+    `current-ao=${await mpvGet('current-ao')}`);
+  await key('Escape');
+  await page.waitForTimeout(300);
+
+  // ---- Seek ----
+  const t0 = await mpvGet('time-pos');
+  await key('ArrowRight', 2, 200);
+  const sought = await waitFor(async () => (await mpvGet('time-pos')) > t0 + 12, { timeout: 5000 });
+  await check('ArrowRight seeks mpv forward', !!sought, `${t0?.toFixed(1)} -> ${(await mpvGet('time-pos'))?.toFixed(1)}`);
+
+  // ---- Subtitles: addon subtitle loaded by mpv ----
+  await key('ArrowDown');
+  await check('controls overlay appears', await playerClass('show-controls'));
+  await key('ArrowRight');
+  await check('focus on Subtitles button', (await focusedText()).includes('Subtitles'), await focusedText());
+  await key('Enter');
+  await page.waitForSelector('.modal');
+  const subText = await page.text('.modal');
+  await check('subtitle menu lists the addon subtitle', subText.includes('ENG'), subText.slice(0, 80));
+  await key('ArrowDown');
+  await key('Enter');
+  const subLoaded = await waitFor(async () => {
+    const tracks = (await mpvGet('track-list')) || [];
+    return tracks.find((t) => t.type === 'sub' && t.external && t.selected);
+  }, { timeout: 8000 });
+  await check('mpv loaded + selected the addon subtitle', !!subLoaded, subLoaded ? subLoaded['external-filename'] : '');
+  await page.waitForTimeout(500);
+  await shot('04-subtitles');
+
+  // ---- Audio menu shows the real output path ----
+  await key('ArrowRight');
+  await check('focus on Audio button', (await focusedText()).includes('Audio'), await focusedText());
+  await key('Enter');
+  await page.waitForSelector('.modal');
+  const audioText = await page.text('.modal');
+  await check('audio menu lists the track and output path', /Output:/.test(audioText) || /No audio/.test(audioText), audioText.slice(0, 120));
+  await shot('05-audio-menu');
+  await key('Escape');
+
+  // ---- Back exits; mpv stops; progress saved ----
+  await key('Escape');
+  await key('Escape');
+  await page.waitForTimeout(500);
+  await check('Back exits the player', await playerClass('hidden'));
+  await check('mpv stopped (idle)', await waitFor(() => mpvGet('idle-active'), { timeout: 3000 }));
+  await check('page opaque again', !(await page.evaluate(() => document.documentElement.classList.contains('native-video-playing'))));
+  const lib = await page.evaluate(() => JSON.parse(localStorage.getItem('stv.library') || '{}'));
+  await check('watch progress saved', Object.values(lib).some((e) => e.time > 5));
+  await check('Resume offered on detail', (await page.text('.screen:not(.hidden)')).includes('Resume'));
+
+  // ---- Resume starts where we left off ----
+  // The 30 s sample was left near its end, where a resume starts over and
+  // the check would wait for it to play back to 10 s in real time. Save a
+  // position that is actually sought to.
+  await page.evaluate(() => {
+    const lib = JSON.parse(localStorage.getItem('stv.library'));
+    for (const entry of Object.values(lib)) entry.time = 12;
+    localStorage.setItem('stv.library', JSON.stringify(lib));
+    return window.stremioTV.router.refresh();
+  });
+  await page.waitForFunction(() => [...document.querySelectorAll('.screen:not(.hidden) .focusable')]
+    .some((b) => b.textContent.includes('Resume')));
+  await page.evaluate(() => [...document.querySelectorAll('.screen:not(.hidden) .focusable')]
+    .find((b) => b.textContent.includes('Resume'))?.focus());
+  await key('Enter');
+  await page.waitForTimeout(500);
+  if (await page.count('.modal .list-item')) await key('Enter'); // stream picker if shown
+  const resumed = await waitFor(async () => (await mpvGet('time-pos')) > 10, { timeout: 15000 });
+  await check('Resume seeks to saved position', !!resumed, `time-pos=${(await mpvGet('time-pos'))?.toFixed(1)}`);
+  await key('Escape');
+  await page.waitForTimeout(500);
+
+  // ---- Settings: native audio options ----
+  await page.evaluate(() => document.querySelector('[data-screen="settings"]').focus());
+  await key('Enter');
+  await page.waitForSelector('.list-item');
+  const settingsText = await page.text('.screen:not(.hidden)');
+  await check('settings has audio output device', settingsText.includes('Audio output device'));
+  await check('settings has surround passthrough', settingsText.includes('Surround passthrough'));
+  await shot('06-settings');
+
+  // ---- Clipboard bridge ----
+  await check('readClipboard works over the bridge', typeof (await page.evaluate(() => window.shell.readClipboard())) === 'string');
+
+  // ---- Subtitle proxy fetch ----
+  const fetched = await page.evaluate((u) => window.shell.proxyFetch(u), `${mockAddon.BASE}/sample.srt`);
+  await check('proxyFetch returns subtitle text', fetched.ok && fetched.body.includes('-->'), `status ${fetched.status}`);
+
+  // ---- Trailer embeds: YouTube plays them only when a referrer names the app ----
+  // DevTools holds every request to the trailer host after the app's interceptor ran and
+  // answers it itself, so nothing goes out to the network.
+  const embedRequests = [];
+  page.on('Fetch.requestPaused', (e) => {
+    const headers = Object.fromEntries(Object.entries(e.request.headers).map(([k, v]) => [k.toLowerCase(), v]));
+    embedRequests.push({ path: new URL(e.request.url).pathname, referer: headers.referer || null });
+    page.send('Fetch.fulfillRequest', { requestId: e.requestId, responseCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'text/html' }],
+      body: Buffer.from('<!doctype html><title>probe</title>').toString('base64') }).catch(() => {});
+  });
+  await page.send('Fetch.enable', { patterns: [{ urlPattern: `https://${EMBED_HOST}/*`, requestStage: 'Request' }] });
+  const frame = (p) => page.evaluate((src) => new Promise((resolve) => {
+    const f = document.createElement('iframe');
+    f.style.display = 'none';
+    const done = (ok) => { f.remove(); resolve(ok); };
+    f.onload = () => done(true);
+    setTimeout(() => done(false), 8000);
+    f.src = src;
+    document.body.appendChild(f);
+  }), `https://${EMBED_HOST}${p}`);
+  await frame('/embed/probe');
+  await frame('/watch/probe');
+  await page.send('Fetch.disable');
+  const seen = (p) => embedRequests.find((r) => r.path === p);
+  await check('trailer embed requests name the app as referrer',
+    seen('/embed/probe')?.referer === 'https://io.github.shreyasajj.stremiotv/', JSON.stringify(embedRequests));
+  await check('other pages of the trailer host get no referrer', !!seen('/watch/probe') && !seen('/watch/probe').referer,
+    JSON.stringify(embedRequests));
+
+  // ---- Home Assistant over MQTT, against a real Mosquitto ----
+  let broker = null;
+  let mdns = null;
+  if (ha.haveMosquitto()) {
+    broker = await ha.startBroker();
+    cleanup(() => broker.proc.kill());
+    mdns = await ha.mdnsResponder('10.1.2.3');
+    cleanup(() => mdns.close());
+    await homeAssistantChecks();
+  } else {
+    console.log('SKIP  Home Assistant checks (no mosquitto)');
+  }
+
+  await nativeBridgeChecks();
+  await require('../lib/mpris-checks.js').mprisChecks({ page, key, mpvGet, check, waitFor, appExited: () => appExited });
+
+  console.log('  ' + shmUsage());
+  await check('app still running', !appExited);
+  await check('no uncaught page errors', pageErrors.length === 0, pageErrors.join(' | '));
+
+  // ---- The user's way out: Back on Home, then Exit ----
+  // A clean exit runs every destructor (the video renderer's included) and tells Home
+  // Assistant the app went offline before the connection closes.
+  await page.evaluate(() => window.stremioTV.router.show('home'));
+  await page.waitForTimeout(500);
+  await key('Escape');
+  await page.waitForSelector('.modal .list-item');
+  await check('Back on Home asks before exiting', (await page.text('.modal')).includes('Exit Stremio TV?'));
+  await keepCoverage();
+  stopping = true;
+  const exitCode = new Promise((resolve) => app.on('exit', (code, signal) => resolve(code ?? signal)));
+  await page.evaluate(() => [...document.querySelectorAll('.modal .list-item')].find((e) => /Exit/.test(e.textContent)).click())
+    .catch(() => {});
+  page.close();
+  const code = await Promise.race([exitCode, new Promise((resolve) => setTimeout(() => resolve('still running'), 15000))]);
+  await check('Exit quits the app with status 0', code === 0, String(code));
+  if (broker) {
+    await check('HA: a clean exit marks the app offline',
+      (await ha.retained('stremio_tv/living_room/availability')) === 'offline',
+      String(await ha.retained('stremio_tv/living_room/availability')));
+    await killedLaunchChecks();
+  }
+  return;
+
+  // A second launch, on X11 this time, with the settings the first one stored: it plays
+  // through libmpv, reconnects to Home Assistant, and is then killed. Without a clean
+  // disconnect the broker publishes the app's last will.
+  async function killedLaunchChecks() {
+    const display = ':99';
+    const xvfb = spawn('Xvfb', [display, '-screen', '0', '1280x720x24', '-nolisten', 'tcp'], { stdio: 'ignore' });
+    cleanup(() => xvfb.kill());
+    const xReady = await waitFor(() => fs.existsSync('/tmp/.X11-unix/X99'), { timeout: 10000 });
+    await check('X11: Xvfb started', !!xReady);
+    const env = { ...process.env, STREMIO_TV_TEST: '1', QT_QPA_PLATFORM: 'xcb', DISPLAY: display,
+      QTWEBENGINE_REMOTE_DEBUGGING: `127.0.0.1:${CDP_PORT + 1}`,
+      QTWEBENGINE_CHROMIUM_FLAGS: `${process.env.QTWEBENGINE_CHROMIUM_FLAGS || ''} --disable-dev-shm-usage`.trim() };
+    delete env.WAYLAND_DISPLAY;
+    const second = spawn(BIN, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const log = [];
+    const onLine = (d) => { for (const line of String(d).split('\n')) if (line.trim()) log.push(line); };
+    second.stdout.on('data', onLine);
+    second.stderr.on('data', onLine);
+    let ended = null;
+    second.on('exit', (code, signal) => { ended = signal || code; });
+    cleanup(() => { if (ended === null) second.kill('SIGKILL'); });
+    const x11 = await waitFor(() => CdpPage.connect(CDP_PORT + 1, 'index.html').catch(() => null), { timeout: 30000, interval: 500 });
+    await check('X11: the app starts', !!x11 && ended === null, log.slice(-20).join(' | '));
+    if (!x11) return;
+    cleanup(() => x11.close());
+    await x11.waitForFunction(() => window.shell?.mpv && window.stremioTV?.router, undefined, { timeout: 15000 });
+    await x11.evaluate((u) => window.shell.mpv.command('loadfile', u, 'replace'), `${mockAddon.BASE}/sample.webm`);
+    const played = await waitFor(async () => (await x11.evaluate(() => window.shell.mpv.get('time-pos'))) > 1, { timeout: 20000 });
+    await check('X11: plays through libmpv', !!played, log.filter((l) => /GL:|mpv/.test(l)).slice(-5).join(' | '));
+    const online = await waitFor(async () => (await ha.retained('stremio_tv/living_room/availability')) === 'online',
+      { timeout: 15000, interval: 300 });
+    await check('HA: reconnects from the stored settings', !!online);
+    await x11.evaluate(() => window.shell.mpv.command('stop'));
+    x11.close();
+    second.kill('SIGTERM');
+    const died = await waitFor(() => ended !== null, { timeout: 8000 });
+    await check('X11: the app dies of SIGTERM', !!died && ended === 'SIGTERM', String(ended));
+    const offline = await waitFor(async () => (await ha.retained('stremio_tv/living_room/availability')) === 'offline',
+      { timeout: 8000, interval: 300 });
+    await check('HA: last will marks the app offline when killed', !!offline,
+      String(await ha.retained('stremio_tv/living_room/availability')));
+  }
+
+  async function nativeBridgeChecks() {
+    const execute = (req) => new Promise((resolve, reject) => {
+      execFile('dbus-send', ['--session', '--print-reply', '--reply-timeout=25000',
+        '--dest=io.github.shreyasajj.StremioTV.Control', '/io/github/shreyasajj/StremioTV/Control',
+        'io.github.shreyasajj.StremioTV.Control.Execute', 'string:' + (typeof req === 'string' ? req : JSON.stringify(req))],
+        (error, output) => {
+          if (error) return reject(error);
+          try { resolve(JSON.parse(output.slice(output.indexOf('{'), output.lastIndexOf('}') + 1))); }
+          catch { reject(new Error('Invalid D-Bus response: ' + output)); }
+        });
+    });
+    const call = (command, fields = {}) => execute({id: randomUUID(), command, ...fields});
+    await check('bridge: renderer ready', (await call('get_state')).result?.ready === true);
+    const unsafe = await call('open', {content_type:'movie', content_id:'https://example.org'});
+    await check('bridge: arbitrary URLs rejected', !unsafe.ok && unsafe.error.code === 'invalid_request');
+    const refusals = [
+      [await execute('{"id": "x", "command": '), 'invalid_request'],
+      [await call('reboot'), 'unsupported'],
+      [await call('open', {content_type:'channel', content_id:'mock:movie1'}), 'unsupported'],
+      [await call('seek', {position:-5}), 'invalid_request'],
+    ];
+    await check('bridge: malformed, unsupported and out-of-range requests refused',
+      refusals.every(([r, code]) => r.ok === false && r.error?.code === code), JSON.stringify(refusals.map(([r]) => r.error?.code)));
+    const movie = {id:randomUUID(), command:'open',content_type:'movie',content_id:'mock:movie2'};
+    await check('bridge: movie navigation acknowledged', (await execute(movie)).result?.delivery === 'detail');
+    const count = await page.count('.detail-screen');
+    await check('bridge: duplicate request is idempotent', (await execute(movie)).ok && await page.count('.detail-screen') === count);
+    await check('bridge: exact movie title', (await page.text('.detail-screen:not(.hidden)')).includes('Mock Movie 2') && await page.count('#screens .screen:not(.hidden)') === 1);
+    const episode = await call('open', {content_type:'episode',content_id:{series_id:'mock:series1',video_id:'mock:series1:2:2'}});
+    await check('bridge: series/episode selected', episode.ok && await page.evaluate(() => document.activeElement.dataset.videoId) === 'mock:series1:2:2');
+    const missing = await call('open', {content_type:'episode',content_id:{series_id:'mock:series1',video_id:'mock:series1:9:9'}});
+    await check('bridge: missing episode fails without navigation', !missing.ok && missing.error.code === 'content_not_found'
+      && await page.evaluate(() => document.activeElement.dataset.videoId) === 'mock:series1:2:2');
+    await page.evaluate(() => localStorage.removeItem('stv.library'));
+    const noResume = await call('open', {content_type:'movie',content_id:'mock:movie1',resume:true});
+    await check('bridge: missing stored resume is explicit', !noResume.ok && noResume.error.code === 'resume_unavailable');
+    await page.evaluate(() => window.stremioTV.Storage.saveProgress({type:'movie',id:'mock:movie1',name:'Mock Movie 1',time:12,duration:30}));
+    const resume = await call('open', {content_type:'movie',content_id:'mock:movie1',resume:true});
+    await check('bridge: resume opens existing stream selection', resume.ok && resume.result.delivery === 'stream_selection');
+    await key('Enter');
+    await check('bridge: stored playback reaches libmpv', !!await waitFor(async () => (await mpvGet('time-pos')) > 10, {timeout:15000}));
+    // The state is published on player events: wait for the one that
+    // follows the resume seek, not the first "playing" (position 0).
+    const media = await waitFor(async () => {
+      const state = (await call('get_state')).result?.media;
+      return state?.state === 'playing' && state?.duration > 0 && state.position >= 10 ? state : null;
+    });
+    await check('bridge: native title, duration, position and content ID', media?.title === 'Mock Movie 1' && media.content_id === 'mock:movie1'
+      && media.position >= 10 && !!media.updated_at);
+    await check('bridge: pause acknowledged', (await call('pause')).ok);
+    await check('bridge: pause reaches libmpv', !!await waitFor(() => mpvGet('pause'), {timeout:4000}));
+    await check('bridge: seek acknowledged', (await call('seek', {position:8})).ok);
+    await check('bridge: absolute seek reaches libmpv', !!await waitFor(async () => Math.abs((await mpvGet('time-pos')) - 8) < 1, {timeout:4000}));
+    await check('bridge: play acknowledged', (await call('play')).ok);
+    await check('bridge: play reaches libmpv', !!await waitFor(async () => (await mpvGet('pause')) === false, {timeout:4000}));
+    const secondaryEnv = {...process.env}; delete secondaryEnv.QTWEBENGINE_REMOTE_DEBUGGING;
+    const secondary = spawn(BIN, [], {env:secondaryEnv, stdio:'ignore'});
+    const exit = await new Promise(resolve => {
+      const timer=setTimeout(()=>{secondary.kill();resolve(-1);},8000);
+      secondary.on('exit', code=>{clearTimeout(timer);resolve(code);});
+    });
+    await check('bridge: second instance exits successfully', exit === 0);
+    await check('bridge: second instance preserves player', await page.evaluate(() => !document.getElementById('player-root').classList.contains('hidden')));
+    await check('bridge: stop acknowledged', (await call('stop')).ok);
+    const shelf = await call('browse', {limit: 5});
+    await check('bridge: browse lists the stored library', shelf.ok && shelf.result.items.some(i => i.id === 'mock:movie1' && i.content_type === 'movie'));
+    await check('bridge: browse rejects bad page bounds', (await call('browse', {limit: 500})).error?.code === 'invalid_request');
+    await check('bridge: stop closes player', !!await waitFor(() => page.evaluate(() => document.getElementById('player-root').classList.contains('hidden'))));
+    const noPlayer = await call('pause');
+    await check('bridge: no-player controls return an error', !noPlayer.ok && noPlayer.error.code === 'not_playing');
+  }
+
+  async function homeAssistantChecks() {
+    const base = 'stremio_tv/living_room';
+    const watcher = ha.watch(['stremio_tv/#', 'homeassistant/#']);
+    cleanup(() => watcher.stop());
+    const focusedAttr = (a) => page.evaluate((x) => document.activeElement?.getAttribute(x), a);
+    const sub = (w) => page.evaluate((x) => document.querySelector(`[data-ha="${x}"] .li-sub`)?.textContent || '', w);
+    const modalText = () => page.evaluate(() => document.getElementById('modal-root').textContent);
+    const pressUntil = async (k, done, max = 15) => {
+      for (let i = 0; i < max && !(await done()); i++) await key(k);
+      return done();
+    };
+    const stateMsgs = () => watcher.messages.filter((m) => m.topic === `${base}/state` && m.payload)
+      .map((m) => ({ ...m, json: JSON.parse(m.payload) }));
+    const retainedState = async () => JSON.parse((await ha.retained(`${base}/state`)) || 'null');
+
+    // Settings -> Home Assistant -> on -> Set up with phone, by remote.
+    await pressUntil('ArrowDown', async () => (await focusedAttr('data-setting')) === 'home-assistant');
+    await check('HA: Settings item reachable by arrow keys', (await focusedAttr('data-setting')) === 'home-assistant');
+    await key('Enter');
+    await page.waitForSelector('[data-ha="toggle"]');
+    await page.waitForTimeout(300);
+    await check('HA: screen opens on the on/off item', (await focusedAttr('data-ha')) === 'toggle');
+    await key('Enter');
+    await check('HA: turned on', (await page.text('.toggle-pill')) === 'On');
+    await key('ArrowDown');
+    await check('HA: next is Set up with phone', (await focusedAttr('data-ha')) === 'phone');
+    await key('Enter');
+    await page.waitForSelector('#modal-root img.ha-qr');
+    const url = (await page.text('.ha-setup-url')).trim();
+    await check('HA: TV shows the setup link', /^http:\/\/[\d.]+:\d+\/setup\?code=[A-Z2-9]{6}$/.test(url), url);
+    await check('HA: TV shows a QR code', !!(await waitFor(() => page.evaluate(() => document.querySelector('.ha-qr').naturalWidth > 100), { timeout: 3000 })));
+    await page.waitForTimeout(300); // let the dialog fade in
+    await shot('07-ha-phone-setup');
+
+    // The phone: the form, pre-filled with HA's address from mDNS.
+    const form = await waitFor(async () => {
+      const body = await (await fetch(url)).text();
+      return body.includes('value="10.1.2.3"') ? body : null;
+    }, { timeout: 6000, interval: 500 });
+    await check('HA: phone page serves the form', !!form || (await (await fetch(url)).text()).includes('<form'));
+    await check('HA: broker address pre-filled from mDNS', !!form, `${mdns.queries.length} mDNS queries`);
+    const wrongCode = await fetch(url.replace(/code=\w+/, 'code=AAAAAA'));
+    await check('HA: a wrong one-time code is refused', wrongCode.status === 403, String(wrongCode.status));
+    const post = async (password) => (await fetch(url, {
+      method: 'POST',
+      body: new URLSearchParams({ host: ha.BROKER.host, port: String(ha.BROKER.port), username: ha.BROKER.username, password }),
+    })).json();
+    const bad = await post('wrong');
+    await check('HA: phone sees the broker rejecting a bad password', !bad.ok && /username or password|authoris/i.test(bad.error), bad.error);
+    await check('HA: TV shows the same error', /username or password|authoris/i.test(await modalText()), (await modalText()).slice(-120));
+    const good = await post(ha.BROKER.password);
+    await check('HA: phone sees Connected', good.ok === true, JSON.stringify(good));
+    await check('HA: TV shows Connected', !!(await waitFor(async () => (await modalText()).includes('Connected'), { timeout: 3000 })));
+    const after = await fetch(url).then(() => 'still up', () => 'closed');
+    await check('HA: setup page stops after a success', after === 'closed', after);
+    await key('Enter');
+    await check('HA: Done closes the dialog', (await page.count('#modal-root .modal')) === 0);
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('stv.settings')));
+    await check('HA: phone login stored', saved.haEnabled && saved.haHost === ha.BROKER.host && saved.haUsername === ha.BROKER.username);
+    const connected = await waitFor(async () => (await sub('toggle')).includes('Connected'), { timeout: 8000 });
+    await check('HA: status shows Connected', !!connected, await sub('toggle'));
+    await shot('08-ha-connected');
+
+    // Test connection: the shell connects once more with the stored login.
+    await pressUntil('ArrowDown', async () => (await focusedAttr('data-ha')) === 'test', 20);
+    await key('Enter');
+    const tested = await waitFor(async () => (await sub('test')).startsWith('Connected'), { timeout: 15000 });
+    await check('HA: Test connection reports the broker accepted the login', !!tested, await sub('test'));
+
+    // Discovery, availability and the idle state, all retained.
+    const discovery = JSON.parse((await ha.retained('homeassistant/device/stremio_tv_living_room/config')) || 'null');
+    await check('HA: device discovery published', discovery?.dev?.name === 'Stremio TV' && discovery.dev.ids?.[0] === 'stremio_tv_living_room');
+    const cmps = discovery?.cmps || {};
+    const platforms = Object.fromEntries(Object.entries(cmps).map(([k, v]) => [k, v.p]).sort());
+    await check('HA: discovery declares every entity', JSON.stringify(platforms) === JSON.stringify({
+      duration: 'sensor', play_pause: 'button', position: 'sensor', poster: 'image', progress: 'sensor',
+      skip_forward: 'button', state: 'sensor', stop: 'button', title: 'sensor',
+    }), JSON.stringify(platforms));
+    await check('HA: discovery topics', discovery?.state_topic === `${base}/state` && discovery?.availability_topic === `${base}/availability`
+      && discovery?.command_topic === `${base}/command`);
+    await check('HA: availability is online (retained)', (await ha.retained(`${base}/availability`)) === 'online');
+    await check('HA: idle state retained', (await retainedState())?.state === 'idle');
+
+    // Playing: the retained state follows the player. From the start, so
+    // the 30 s sample outlasts the checks below.
+    await page.evaluate(() => localStorage.removeItem('stv.library'));
+    await page.evaluate(() => window.stremioTV.router.push('detail', { type: 'movie', id: 'mock:movie1' }));
+    await page.waitForSelector('.detail-title', { timeout: 10000 });
+    await page.waitForTimeout(500);
+    await page.evaluate(() => [...document.querySelectorAll('.screen:not(.hidden) .btn')]
+      .find((b) => /Play|Resume/.test(b.textContent))?.focus());
+    await key('Enter');
+    await page.waitForSelector('.modal .list-item', { timeout: 10000 });
+    await key('Enter');
+    await waitFor(async () => (await mpvGet('time-pos')) > 0.5, { timeout: 20000 });
+    const playingState = await waitFor(async () => {
+      const st = await retainedState();
+      return st?.state === 'playing' && st.duration ? st : null;
+    }, { timeout: 8000 });
+    await check('HA: playing state retained', !!playingState, JSON.stringify(playingState));
+    if (playingState) {
+      await check('HA: state message has every field', JSON.stringify(Object.keys(playingState).sort()) === JSON.stringify(
+        ['duration', 'episode', 'imdb_id', 'position', 'poster', 'progress', 'state', 'title', 'type', 'updated_at']));
+      await check('HA: title and type', playingState.title === 'Mock Movie 1' && playingState.type === 'movie' && playingState.episode === null);
+      await check('HA: duration in whole seconds', Number.isInteger(playingState.duration) && playingState.duration > 0, String(playingState.duration));
+      await check('HA: updated_at is UTC ISO 8601', /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(playingState.updated_at), playingState.updated_at);
+    }
+
+    // Position updates every 15 s while playing.
+    const first = stateMsgs().filter((m) => m.json.state === 'playing').pop();
+    const update = await waitFor(() => stateMsgs().find((m) => m.at > first.at + 10000 && m.json.state === 'playing'),
+      { timeout: 20000, interval: 500 });
+    await check('HA: position update while playing', !!update && update.json.position > first.json.position && update.retained === false,
+      update ? `${first.json.position} s -> ${update.json.position} s after ${((update.at - first.at) / 1000).toFixed(1)} s` : 'none');
+    await check('HA: progress follows position', !!update && update.json.progress > 0 && update.json.progress <= 100,
+      update ? `${update.json.progress}%` : '');
+
+    // A command from Home Assistant: pause, then play.
+    await ha.publish(`${base}/command`, 'pause');
+    await check('HA: "pause" from MQTT pauses mpv', !!(await waitFor(() => mpvGet('pause'), { timeout: 4000 })));
+    const paused = await waitFor(async () => (await retainedState())?.state === 'paused', { timeout: 4000 });
+    await check('HA: paused state retained', !!paused);
+    await shot('09-ha-paused-by-mqtt');
+    await ha.publish(`${base}/command`, 'play');
+    await check('HA: "play" from MQTT resumes', !!(await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 4000 })));
+    await check('HA: playing again', !!(await waitFor(async () => (await retainedState())?.state === 'playing', { timeout: 4000 })));
+    watcher.stop();
+  }
+});

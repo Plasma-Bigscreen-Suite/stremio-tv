@@ -67,6 +67,7 @@ export class MpvVideo extends EventTarget {
     this.pauseBursts = false;
     this._longStall = false;    // buffering for more than STALL_RELEASE_MS
     this._stallTimer = null;
+    this._background = false;   // another app is in front: it gets the device
     this._unsubscribe = [
       this.mpv.onProperty((name, value) => this._onProperty(name, value)),
       this.mpv.onFileLoaded(() => this._onFileLoaded()),
@@ -93,6 +94,7 @@ export class MpvVideo extends EventTarget {
     this._cachePaused = false;
     this._releasedAid = null;
     this._longStall = false;
+    this._background = false;
     clearTimeout(this._stallTimer);
     // Track choices and speed are global in mpv; reset them per file.
     this.mpv.set('aid', 'auto');
@@ -120,6 +122,7 @@ export class MpvVideo extends EventTarget {
 
   play() {
     this.paused = false;
+    this._background = false;
     this.mpv.set('pause', false);
     return Promise.resolve();
   }
@@ -128,12 +131,6 @@ export class MpvVideo extends EventTarget {
     this.paused = true;
     this.mpv.set('pause', true);
   }
-
-  removeAttribute(name) {
-    if (name === 'src') { this._src = ''; this.mpv.command('stop'); }
-  }
-
-  load() {}
 
   destroy() {
     clearTimeout(this._stallTimer);
@@ -159,12 +156,25 @@ export class MpvVideo extends EventTarget {
 
   get audioReleased() { return this._releasedAid !== null; }
 
+  // The app went behind another one while paused: close the audio output
+  // whatever it is (PCM kept open with silence, a bitstream kept locked with
+  // pause bursts), so the other app can have the device. It is taken back on
+  // resume like any other release.
+  releaseAudioForBackground() {
+    if (!this._src || !this.paused) return;
+    this._background = true;
+    this._updateAudioRelease();
+  }
+
   _updateAudioRelease() {
     const halted = this._userPaused || this._longStall;
     if (halted && this._releasedAid === null) {
       const p = this.audioOut;
-      if (this.pauseBursts) return;
-      if (!p || !String(p.format || '').startsWith('spdif-') || !RELEASE_AOS.has(this.currentAo)) return;
+      const forOtherApp = this._background && this._userPaused;
+      if (!forOtherApp) {
+        if (this.pauseBursts) return;
+        if (!p || !String(p.format || '').startsWith('spdif-') || !RELEASE_AOS.has(this.currentAo)) return;
+      }
       const track = this.audioTracks().find((t) => t.selected);
       if (!track) return;
       this._releasedAid = String(track.id);
@@ -191,6 +201,7 @@ export class MpvVideo extends EventTarget {
       case 'pause':
         this.paused = !!value;
         this._userPaused = !!value;
+        if (!value) this._background = false;
         this._updateAudioRelease();
         this._emit(value ? 'pause' : 'play');
         if (!value && this._loaded && !this._buffering) this._emit('playing');

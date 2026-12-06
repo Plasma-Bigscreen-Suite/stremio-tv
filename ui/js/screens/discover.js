@@ -1,6 +1,6 @@
-// Discover: pick a catalog + genre, browse a paginated grid. A focused title
-// that has a trailer gets a Trailer button over its poster (one press Down),
-// which plays it full screen.
+// Discover: pick a catalog + genre, browse a paginated grid. OK on a title
+// asks what to do with it: Play (the default), its trailer when it has one,
+// or its details. Down always goes to the next row.
 
 import { el, metaCard, toast, pickerModal } from '../ui.js';
 import { browsableCatalogs, getCatalog, genreOptions } from '../addons.js';
@@ -8,8 +8,10 @@ import { Nav } from '../nav.js';
 import { icon } from '../icons.js';
 import { cachedMeta, trailerIds } from '../art.js';
 import { playTrailer } from '../trailer.js';
+import { playFlow, resumeFlow } from '../streams.js';
+import { Storage } from '../storage.js';
 
-const PAGE = 50;
+const META_WAIT_MS = 1500; // how long OK waits for a title's full details
 
 export async function render({ router }) {
   const root = el('div', { class: 'screen' });
@@ -28,35 +30,47 @@ export async function render({ router }) {
   const catalogBtn = el('button', { class: 'focusable btn', 'data-nav-default': '' }, catalogLabelEl, icon('chevronDown'));
   const genreBtn = el('button', { class: 'focusable btn' }, genreLabelEl, icon('chevronDown'));
   const grid = el('div', { class: 'meta-grid', 'data-nav-stop': 'down' });
-  // One Trailer button, moved to whichever title it belongs to. It lives in
-  // the grid (positioned, so it takes no cell) to share the grid's Down edge.
-  const trailerBtn = el('button', { class: 'focusable btn trailer-pill' }, icon('play'), 'Trailer');
-  trailerBtn.hidden = true;
   root.append(el('div', { class: 'selector-bar' }, catalogBtn, genreBtn), grid);
   const cards = () => grid.querySelectorAll('.meta-card');
-  let trailerFor = null; // { card, meta }
 
-  async function offerTrailer(card) {
-    trailerFor = null;
-    trailerBtn.hidden = true;
-    const meta = { ...card._meta, ...(await cachedMeta(card._type, card._meta.id)), type: card._type };
-    if (document.activeElement !== card || !trailerIds(meta).length) return;
-    trailerFor = { card, meta };
-    trailerBtn.hidden = false;
-    // centred over the bottom of the poster
-    trailerBtn.style.left = `${card.offsetLeft + (card.offsetWidth - trailerBtn.offsetWidth) / 2}px`;
-    trailerBtn.style.top = `${card.offsetTop + card.querySelector('.poster').offsetHeight - trailerBtn.offsetHeight - 14}px`;
-  }
-
+  // Whether a title has a trailer is in its full details: fetched when the
+  // title is focused, so the answer is there by the time OK is pressed.
   grid.addEventListener('focusin', (e) => {
     const card = e.target.closest?.('.meta-card');
-    if (card) offerTrailer(card);
+    if (card) cachedMeta(card._type, card._meta.id);
   });
-  // Leaving the grid hides it; the button keeps it (with its title).
-  root.addEventListener('focusout', (e) => {
-    if (e.relatedTarget && !grid.contains(e.relatedTarget)) { trailerFor = null; trailerBtn.hidden = true; }
-  });
-  trailerBtn.addEventListener('click', () => { if (trailerFor) playTrailer(trailerFor.meta); });
+
+  async function choose(card) {
+    if (card._choosing) return; // a second OK while the details load
+    card._choosing = true;
+    const type = card._type;
+    const openDetail = () => router.push('detail', { type, id: card._meta.id, preview: card._meta });
+    const full = await Promise.race([
+      cachedMeta(type, card._meta.id),
+      new Promise((r) => setTimeout(() => r(null), META_WAIT_MS)),
+    ]);
+    card._choosing = false;
+    if (!root.isConnected || document.activeElement !== card) return;
+    const meta = { ...card._meta, ...full, type };
+    const entry = Storage.getLibraryEntry(type, meta.id);
+    const resuming = entry && entry.time > 10;
+    const series = type === 'series';
+    const options = [{
+      value: 'play',
+      label: resuming ? `Resume${entry.videoLabel ? ' ' + entry.videoLabel.split(' — ')[0] : ''}` : series ? 'Episodes' : 'Play',
+      sub: resuming ? 'Continue where you left off' : series ? 'Choose an episode' : 'Find streams and start watching',
+    }];
+    if (trailerIds(meta).length) options.push({ value: 'trailer', label: 'Play trailer' });
+    options.push({ value: 'details', label: 'Details', sub: 'Synopsis, seasons and more' });
+    const chosen = await pickerModal(meta.name || 'Title', options, { selectedValue: 'play' });
+    try {
+      if (chosen === 'trailer') playTrailer(meta);
+      else if (chosen === 'details' || (chosen === 'play' && series && !resuming)) openDetail();
+      else if (chosen === 'play') await (resuming ? resumeFlow(meta, entry) : playFlow(meta, null));
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
 
   function current() { return catalogs[state.index]; }
 
@@ -83,9 +97,9 @@ export async function render({ router }) {
       if (!metas.length) state.exhausted = true;
       metas.forEach((meta) => {
         const card = metaCard(meta, {
-          onSelect: () => router.push('detail', { type: meta.type || catalog.type, id: meta.id, preview: meta }),
+          onSelect: () => choose(card),
         });
-        card._type = catalog.type;
+        card._type = meta.type || catalog.type;
         card.addEventListener('focus', () => {
           // infinite scroll: nearing the end loads the next page
           const all = [...cards()];
@@ -105,9 +119,7 @@ export async function render({ router }) {
   }
 
   function reset() {
-    trailerFor = null;
-    trailerBtn.hidden = true;
-    grid.replaceChildren(trailerBtn);
+    grid.replaceChildren();
     state.skip = 0;
     state.exhausted = false;
     refreshButtons();

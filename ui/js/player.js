@@ -18,6 +18,7 @@ import { iconSvg } from './icons.js';
 import { createStatsPanel } from './stats.js';
 import { estimateCatchUp, hopeless, RateMeter, streamBitrate, fmt } from './catchup.js';
 import { publishState, setCommandHandler, IDLE_STATE } from './homeassistant.js';
+import { episodeFields } from './bridge-protocol.js';
 
 const SEEK_COMMIT_MS = 650;
 const AUTOHIDE_MS = 5000;
@@ -32,8 +33,9 @@ export function isPlayerOpen() {
   return !!session;
 }
 
-// ctx: { url, meta, videoId, videoLabel, streamTitle, resumeTime, nextVideo, onNext,
-//        onSwitchStream(time, hint) }
+// ctx: { url, meta, videoId, videoLabel, streamTitle, source, resumeTime, nextVideo,
+//        onNext, onSwitchStream(time, hint), onFail() }
+// onFail replaces the error message when the stream never starts.
 export function openPlayer(ctx) {
   if (session) closePlayer();
   // The player owns the screen: no dialog may stay drawn over the video
@@ -132,6 +134,7 @@ export function openPlayer(ctx) {
 
   // ---- video events ----
   video.addEventListener('loadedmetadata', () => {
+    s.started = true;
     if (ctx.resumeTime && ctx.resumeTime > 5 && (!video.duration || ctx.resumeTime < video.duration - 10)) {
       video.currentTime = ctx.resumeTime;
     }
@@ -163,7 +166,7 @@ export function openPlayer(ctx) {
 
   // Home Assistant: what is playing, on every change and every 15 s while
   // playing (HA formats the position; updated_at lets it extrapolate).
-  const reportToHa = () => { if (session === s) publishState(haState(s), {content_id: ctx.meta?.id || null, video_id: ctx.videoId || null}); };
+  const reportToHa = () => { if (session === s) publishState(haState(s), {content_id: ctx.meta?.id || null, video_id: ctx.videoId || null, ...episodeFields(ctx.meta, ctx.videoId)}); };
   ['loadedmetadata', 'play', 'playing', 'pause', 'seeked'].forEach((type) => video.addEventListener(type, reportToHa));
   s.haTimer = setInterval(() => { if (!video.paused) reportToHa(); }, HA_INTERVAL_MS);
   s.reportToHa = reportToHa;
@@ -171,6 +174,9 @@ export function openPlayer(ctx) {
   // Pause when the app loses focus or is hidden: no decode, no stream
   // download, (almost) no CPU while another app is in front. Playback stays
   // paused on return — press OK to resume.
+  // The speakers go with it: a paused player that keeps the audio device
+  // (silence, or the Dolby/DTS pause signal on passthrough) leaves the app
+  // now in front without sound.
   s.pauseForBackground = () => {
     if (!video.paused && !video.ended) {
       video.pause();
@@ -178,6 +184,7 @@ export function openPlayer(ctx) {
       // Don't stack the overlay's focus scope on top of an open menu.
       if (!hasOpenModal()) setMode('controls');
     }
+    video.releaseAudioForBackground?.();
   };
   s.onVisibility = () => { if (document.hidden) s.pauseForBackground(); };
   window.addEventListener('blur', s.pauseForBackground);
@@ -185,8 +192,10 @@ export function openPlayer(ctx) {
   if (window.shell?.onWindowBlur) window.shell.onWindowBlur(() => { if (session === s) s.pauseForBackground(); });
 
   function fail(msg) {
-    toast(msg, 'error');
+    const retry = !s.started && ctx.onFail;
+    if (!retry) toast(msg, 'error');
     closePlayer();
+    if (retry) ctx.onFail();
   }
 
   // ---- overlay state machine ----
@@ -446,8 +455,10 @@ export function openPlayer(ctx) {
       videoId: ctx.videoId || null,
       videoLabel: ctx.videoLabel || null,
       nextVideoId: ctx.nextVideo?.id || null,
+      genres: Array.isArray(ctx.meta.genres) ? ctx.meta.genres : undefined,
       time: video.currentTime,
       duration: video.duration,
+      source: ctx.source || null,
     });
   }
   s.saveProgress = saveProgress;
@@ -648,7 +659,7 @@ async function loadSubtitleAsVtt(url) {
 }
 
 export function srtToVtt(input) {
-  const t = input.replace(/^﻿/, '').trim();
+  const t = input.replace(/^\uFEFF/, '').trim();
   if (/^WEBVTT/.test(t)) return t;
   const body = t
     .replace(/\r+/g, '')

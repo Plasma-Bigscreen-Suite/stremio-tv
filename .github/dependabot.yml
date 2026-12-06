@@ -1,21 +1,31 @@
-# Weekly dependency updates against main. Every update, major bumps included,
-# is auto-merged by .github/workflows/dependabot-automerge.yml once CI passes.
+# .github/dependabot.yml: weekly grouped updates of the npm dependencies and of the pinned
+# GitHub Actions (the shreyasajj/ci workflows are used at @latest and need no updates). Every
+# update is auto-merged once CI passes (templates/callers/automerge.yml). Add a directory per
+# project if dependencies live elsewhere.
 version: 2
 updates:
-  - package-ecosystem: npm
-    directory: /
-    target-branch: main
-    schedule:
-      interval: weekly
-    groups:
-      npm-minor-patch:
-        update-types: [minor, patch]
-
   - package-ecosystem: github-actions
     directory: /
-    target-branch: main
     schedule:
       interval: weekly
+    # Wait a week before proposing a new release; security updates are not delayed.
+    cooldown:
+      default-days: 7
     groups:
-      actions:
-        patterns: ['*']
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: fix(deps)
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a week before proposing a new release; security updates are not delayed.
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        patterns: ["*"]
+    commit-message:
+      prefix: fix(deps)

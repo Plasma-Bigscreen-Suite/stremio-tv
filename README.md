@@ -23,7 +23,7 @@ remote: arrow keys, OK, and Back are all you need.
 
 - **Always fullscreen** — a kiosk-style window; if the compositor drops fullscreen it re-enters it.
 - **100% arrow-key navigable** — a spatial-navigation engine drives every screen; nothing needs a pointer.
-- **Nav rail** — press **Left** from anywhere to reach Search / Home / Discover / Library / Add-ons / Settings.
+- **Nav rail** — press **Left** from anywhere to reach Search / Home / Discover / For You / Library / Add-ons / Settings / Profile.
 - **Full addon support** — install any addon by manifest URL (AIOStreams, Torrentio, Cinemeta, …) or
   **import your addon collection from your Stremio account**.
 - **YouTube-TV-style player**:
@@ -41,9 +41,24 @@ remote: arrow keys, OK, and Back are all you need.
   posters grow with a short animation, on Home and Discover alike.
 - **Trailers** — rest on a title on Home for a few seconds and its trailer plays behind the title
   card (on lower rows the rows slide down to make room, and back when you move on). A **Trailer**
-  button in the title card and on the focused poster in Discover plays it full screen; any key
-  returns. Previews play with sound, muted or not at all (**Settings → Trailer previews**).
+  button in the title card plays it full screen; any key returns. In Discover, **OK** on a title
+  asks: **Play** (the default), **Play trailer** or **Details**. Previews play with sound, muted
+  or not at all (**Settings → Trailer previews**).
 - **Continue Watching** — progress is stored locally; resume from Home, Library, or the title page.
+  Resume goes straight back into the stream you were watching; **Other streams** next to it
+  picks a different one (and comes up by itself if that stream is gone).
+- **Profiles** — each profile has its own Continue Watching, library, ratings and search history.
+  Pick one from the **Profile** entry in the nav rail; with more than one profile (or a locked
+  one) the app asks **Who's watching?** at start-up. A profile can be locked with a **PIN of four
+  arrow presses** on the remote (**Manage profiles**). The PIN keeps other people in the house
+  out of a profile; it is not encryption. **Guest** saves nothing: no watch progress, no ratings,
+  no search history.
+- **For You** — recommendations from what the profile watched and how it rated it. **Like** or
+  **Dislike** a title on its page; For You weighs the genres of what you finished, liked or
+  disliked and ranks catalog titles you haven't seen. Pick a genre chip to see only that genre.
+  Everything is worked out on the box. Guest has no For You.
+- **Makes room for other apps** — switching to another app pauses playback and closes the audio
+  device, so the app in front has the speakers, Dolby/DTS passthrough included.
 - **Subtitles** — embedded tracks plus subtitle addons (e.g. OpenSubtitles), with adjustable size.
 - **Search built for the remote** — the on-screen keyboard sits next to a **Top matches** list
   that updates as you type: press **Right** to move into it and **OK** to open a title, no need
@@ -53,6 +68,7 @@ remote: arrow keys, OK, and Back are all you need.
   the keyboard's Paste key — handy for long AIOStreams URLs.
 - **Series support** — season picker, episode list, auto "next episode" (binge groups auto-pick the same source).
 - **Home Assistant** — optional: shows what is playing in Home Assistant and lets it pause, play or stop (see below).
+- **Shows up as a media player** — desktop tools that speak MPRIS (the Plasma media controls, `playerctl`, Plasma Ambient) see what is playing and can pause, resume, seek and stop it.
 
 ## Install
 
@@ -69,6 +85,21 @@ flatpak run io.github.shreyasajj.StremioTV
 It shows up in the app launcher as **Stremio TV** (a tile in Plasma Bigscreen). Runs on
 Linux with Plasma Bigscreen or any Wayland/X11 desktop; the app is always fullscreen.
 To build from source, see [native/README.md](native/README.md).
+
+### Automatic updates
+
+A bundle installed this way does not update by itself. To have the box follow new releases:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Plasma-Bigscreen-Suite/stremio-tv/main/native/packaging/auto-update/install.sh | sh
+```
+
+This installs a small updater in `~/.local/bin` and a systemd user timer that runs it once a
+day and ten minutes after start-up. It compares the installed version with the latest release,
+downloads the bundle for the box, checks it against the release's `SHA256SUMS` and installs
+it. Playback is not interrupted: the new version starts the next time the app is opened.
+Run `stremio-tv-update` to update right away, `journalctl --user -u stremio-tv-update` to see
+what it did, and the same script with `--remove` to turn it off.
 
 ## First start & AIOStreams
 
@@ -197,22 +228,49 @@ WebEngine view over libmpv. A source build loads `ui/` directly, so UI edits onl
 app restart (see [native/README.md](native/README.md)).
 
 ```bash
-npm ci                    # test tooling (playwright-core)
+npm ci                    # test tooling (playwright-core, c8, ESLint)
 npm run serve             # serve the UI at http://127.0.0.1:8099/ui/index.html
 npm run mock-addon        # local offline test addon on http://127.0.0.1:7010
+npm run lint              # ESLint over ui/js, native/bridge.js and test/
+npm run test:unit         # pure modules in Node (test/unit)
+npm run test:component    # headless Chromium drives the UI with arrow keys, against the mock
+                          # addon and a simulated native shell (test/component; SHOTS=1 for screenshots)
 npm run test:addons       # live addon-protocol smoke test against Cinemeta (needs internet)
-npm run test:ui           # headless Chromium drives the UI with arrow keys (SHOTS=1 for screenshots)
-npm run test:native-flow  # player flow against a simulated native shell
 ```
 
-The UI tests need a Chromium binary (`CHROMIUM_PATH`). The end-to-end test of the real
-app (Qt, libmpv, Wayland, PulseAudio, and the Home Assistant link against a real Mosquitto
-broker) runs in Docker:
+Each level runs `node --test` under c8 and writes JUnit XML to `test-results/<level>` and
+line coverage to `coverage/<level>`. The component tests need a Chromium binary
+(`CHROMIUM_PATH`). The native shell has the same three levels, run in Docker by
+`native/dev/run-tests.sh <level>`: `unit` is `native/tests/tst_pure` (the shell's pure
+functions), `component` is every other Qt Test program in `native/tests` (one class each
+against a private D-Bus, local sockets, a real or fake MQTT broker, libmpv without a window),
+and `integration` (the default) is the end-to-end test of the real app (Qt, libmpv, Wayland,
+PulseAudio, and the Home Assistant link against a real Mosquitto broker). `-e COVERAGE=ON` also
+measures the C++:
 
 ```bash
 docker build -t stremio-tv-native-dev native/dev
-docker run --rm -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh
+docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh unit
+docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh component
+docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh
 ```
+
+CI (`.github/workflows/ci.yml`, built on [shreyasajj/ci](https://github.com/shreyasajj/ci))
+runs all three levels and reports their combined line coverage of `ui/js`, `native/bridge.js`
+and the C++ in `native/`. Not measured: `native/qml/Main.qml` (no coverage tool reads QML),
+`native/third_party` and the tests themselves. The coverage build compiles the shell's own
+C++ with `-fno-exceptions` (it throws nothing), so gcov does not count exception clean-up as
+lines.
+
+### Releases
+
+Every push to `main` that passes CI is released as the next `vX.Y.Z`, with the version worked
+out from the conventional commit messages since the last tag (`feat:` raises the minor, a
+breaking change (`feat!:`) the major, anything else the patch). The release carries
+`stremio-tv-x86_64.flatpak`, `stremio-tv-aarch64.flatpak` and `SHA256SUMS`; the version is
+stamped into the bundle at build time (`native/packaging/stamp-version.sh`) and never
+committed, so `package.json` stays at `0.0.0`. If a release build fails, nothing is published:
+open the failed run and use "Re-run failed jobs".
 
 Project layout: `native/` is the Qt shell; `ui/` holds `js/nav.js` (spatial navigation),
 `js/addons.js` (addon protocol client), `js/player.js` (player + overlay),

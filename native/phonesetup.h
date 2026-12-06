@@ -19,7 +19,10 @@ class QUdpSocket;
 class PhoneSetup : public QObject {
     Q_OBJECT
 public:
-    explicit PhoneSetup(QObject *parent = nullptr);
+    // The page closes itself after lifetimeMs and listens on `listen` (tests pass a shorter
+    // lifetime and a local address).
+    explicit PhoneSetup(QObject *parent = nullptr, int lifetimeMs = 5 * 60 * 1000,
+                        const QHostAddress &listen = QHostAddress::Any);
     ~PhoneSetup() override;
 
     // Starts (or restarts) the page; `current` pre-fills the form. Returns
@@ -38,6 +41,8 @@ private:
     QTcpServer *server_ = nullptr;
     QUdpSocket *mdns_ = nullptr;
     QTimer expiry_;
+    int lifetimeMs_;
+    QHostAddress listen_;
     QString code_;
     MqttSettings current_;
     QString discoveredHost_;

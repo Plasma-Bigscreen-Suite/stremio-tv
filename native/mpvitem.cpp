@@ -72,10 +72,12 @@ public:
 #endif
             params.push_back({ MPV_RENDER_PARAM_INVALID, nullptr });
             if (mpv_render_context_create(&context_, core_->handle, params.data()) < 0) {
+                // GCOVR_EXCL_START: libmpv refusing a working OpenGL context cannot be provoked in a test
                 qWarning() << "Failed to initialize the libmpv OpenGL renderer";
                 context_ = nullptr;
                 failed_ = true;
                 return;
+                // GCOVR_EXCL_STOP
             }
             mpv_render_context_set_update_callback(context_, onUpdate, core_.get());
         }

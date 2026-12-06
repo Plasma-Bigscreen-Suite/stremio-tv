@@ -49,6 +49,19 @@ export function metaFacts(meta, { genres = 3 } = {}) {
   return facts;
 }
 
+// A series' episodes, without the placeholder seasons some catalogs add ahead
+// of an announcement: Cinemeta lists "Season 5, Episode 1" with no air date
+// for a season that does not exist yet. A season is dropped when none of its
+// episodes has a date while the rest of the series is dated; an addon that
+// dates nothing keeps everything.
+export function listedVideos(meta) {
+  const videos = meta?.videos || [];
+  const dated = (v) => !isNaN(Date.parse(v.released));
+  if (!videos.some(dated)) return videos;
+  const datedSeasons = new Set(videos.filter(dated).map((v) => v.season));
+  return videos.filter((v) => v.season === 0 || datedSeasons.has(v.season));
+}
+
 // The series' next unreleased episode (specials aside), or null.
 export function nextEpisode(meta, now = Date.now()) {
   let next = null;
@@ -97,12 +110,24 @@ export function cachedMeta(type, id) {
 // Background images are only fetched once their element nears the screen:
 // home rows hold hundreds of posters and TV boxes have little memory.
 let observer = null;
+
+// With fallbacks, each image is tried in turn and only shown once it has
+// loaded (a listed still that 404s); the last one is shown untested.
+async function show(node) {
+  const chain = node._bgChain || [];
+  const set = (url) => { if (node._bgChain === chain) node.style.backgroundImage = `url("${url}")`; };
+  for (const url of chain.slice(0, -1)) {
+    if (await preload(url)) { set(url); return; }
+  }
+  if (chain.length) set(chain[chain.length - 1]);
+}
+
 function lazyObserver() {
   if (!observer) {
     observer = new IntersectionObserver((entries) => {
       for (const e of entries) {
         if (!e.isIntersecting) continue;
-        e.target.style.backgroundImage = `url("${e.target.dataset.bg}")`;
+        show(e.target);
         observer.unobserve(e.target);
       }
     }, { rootMargin: '400px 800px' });
@@ -110,11 +135,21 @@ function lazyObserver() {
   return observer;
 }
 
-export function lazyBackground(node, url) {
-  if (!url) return;
-  node.dataset.bg = url;
-  if (typeof IntersectionObserver === 'undefined') node.style.backgroundImage = `url("${url}")`;
+export function lazyBackground(node, ...urls) {
+  const chain = [...new Set(urls.filter(Boolean))];
+  if (!chain.length) return;
+  node._bgChain = chain;
+  node.dataset.bg = chain[0];
+  if (typeof IntersectionObserver === 'undefined') show(node);
   else lazyObserver().observe(node);
+}
+
+// Cinemeta's still for an episode of an IMDb-listed series, for addons that
+// list episodes without one. Null when the series or episode can't be named.
+export function episodeStill(meta, video) {
+  const number = video?.episode ?? video?.number;
+  if (!/^tt\d+$/.test(meta?.id || '') || video?.season == null || number == null) return null;
+  return `https://episodes.metahub.space/${meta.id}/${video.season}/${number}/w780.jpg`;
 }
 
 // Resolves when the image has loaded (true) or failed (false).

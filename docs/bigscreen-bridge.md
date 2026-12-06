@@ -42,8 +42,10 @@ resume policy remains in effect.
 
 Player commands use the same handler as the remote/MQTT controls. Without an active
 player they return `not_playing`. The state reports title, episode label, poster,
-content/video ID, position, duration, playback state and UTC observation time.
-The added identifiers are not passed to the legacy MQTT publisher.
+content/video ID, season and episode number where the addon gives them, position, duration,
+playback state and UTC observation time.
+The added identifiers are not passed to the legacy MQTT publisher. The same state feeds the
+MPRIS player; see [mpris.md](mpris.md).
 
 Mutating calls wait for a renderer acknowledgement, with a bounded timeout and
 cancellation signal. A cancelled slow metadata lookup cannot later stop playback
@@ -69,7 +71,7 @@ It does not rebuild FFmpeg/mpv or publish anything. Use the full manifest if med
 library versions change. Keep profile data in the existing Flatpak app ID.
 
 ```sh
-node --test test/bridge-protocol.test.js
+node --test test/unit/bridge-protocol.test.js
 # Native Qt + libmpv + MQTT + local D-Bus checks in a private test session:
 docker build -t bigscreen-stremio-dev native/dev
 docker run --rm -v "$PWD":/src -w /src bigscreen-stremio-dev \

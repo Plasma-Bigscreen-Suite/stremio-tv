@@ -30,16 +30,18 @@ export function toast(message, kind = 'info', ms = 4000) {
 
 const modalStack = [];
 
-export function openModal(contentEl, { onClose, backdropClass } = {}) {
+// locked: Back does not close it (the profile gate at start-up).
+export function openModal(contentEl, { onClose, backdropClass, locked = false } = {}) {
   const root = document.getElementById('modal-root');
   const backdrop = el('div', { class: 'modal-backdrop' + (backdropClass ? ' ' + backdropClass : '') }, contentEl);
   root.append(backdrop);
   const prevFocus = document.activeElement;
-  const entry = { backdrop, onClose, prevFocus };
+  const entry = { backdrop, onClose, prevFocus, locked };
   modalStack.push(entry);
   Nav.pushScope(backdrop);
   return {
     close: () => closeModal(entry),
+    setLocked: (value) => { entry.locked = !!value; },
   };
 }
 
@@ -59,14 +61,17 @@ function closeModal(entry, { restoreFocus = true } = {}) {
 
 export function closeTopModal() {
   if (!modalStack.length) return false;
-  closeModal(modalStack[modalStack.length - 1]);
+  const top = modalStack[modalStack.length - 1];
+  if (!top.locked) closeModal(top);
   return true;
 }
 
 // Close every dialog (newest first), e.g. before the player takes over the
 // screen so nothing is left drawn over the video or catching remote keys.
 export function closeAllModals() {
-  while (modalStack.length) closeModal(modalStack[modalStack.length - 1], { restoreFocus: false });
+  for (const entry of [...modalStack].reverse()) {
+    if (!entry.locked) closeModal(entry, { restoreFocus: false });
+  }
 }
 
 export function hasOpenModal() {
@@ -102,7 +107,7 @@ export function pickerModal(title, options, { selectedValue } = {}) {
   });
 }
 
-export function confirmModal(title, { okLabel = 'OK', cancelLabel = 'Cancel', danger = false } = {}) {
+export function confirmModal(title, { okLabel = 'OK', cancelLabel = 'Cancel' } = {}) {
   return pickerModal(title, [
     { label: cancelLabel, value: false },
     { label: okLabel, value: true },

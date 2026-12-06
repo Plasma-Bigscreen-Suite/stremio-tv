@@ -120,6 +120,7 @@ button {
   color: var(--text-faint);
   font-size: 28px;
 }
+.sidebar-item[hidden] { display: none; }
 .sidebar-item .ico { position: relative; z-index: 1; }
 .sidebar-item .label {
   position: absolute;
@@ -495,6 +496,43 @@ button.list-item:focus .kv-label { color: rgba(10, 11, 16, .68); }
 .home-rows .empty-note { padding-top: var(--sp-2); }
 
 /* ---- Trailer previews ---- */
+.trailer-frame {
+  width: calc(84vh * 16 / 9 * 1.2);
+  height: calc(84vh * 1.2);
+}
+/* Past the first row the hero gives way to the rows, unless a trailer is
+   previewing there: then it returns above the focused row (now in the
+   bottom lane), without its buttons, and the rows above that fade out. */
+.home-screen.browsing:not(.previewing) .hero-content,
+.home-screen.browsing:not(.previewing) .hero-backdrop,
+.home-screen.browsing:not(.previewing) .hero-trailer { opacity: 0; transition-duration: .4s; }
+.home-screen.previewing .hero-content .btn-row { display: none; }
+.home-rows .row-section { transition: opacity .4s var(--ease); }
+.home-screen.previewing .row-section.above { opacity: 0; }
+/* The screen is three lanes, one row each. Full height so rows can slide up
+   over the hero: the first row starts in the bottom lane (top padding) and
+   the focused row of the others in the middle one (scroll-padding-top; the
+   bottom padding lets the last row get there too). */
+.home-rows {
+  position: absolute;
+  inset: 0;
+  padding: calc(var(--safe-y) + 2 * var(--lane)) var(--safe-x) var(--lane) var(--content-left);
+  scroll-padding-top: calc(var(--safe-y) + var(--lane));
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  pointer-events: none; /* the hero's buttons sit under the top padding */
+  /* card sizes that make each row one lane (title + padding ≈ 119px) */
+  --poster-w: calc((var(--lane) - 119px) * 2 / 3);
+  --wide-w: calc((var(--lane) - 119px) * 16 / 9);
+}
+.home-rows > * { pointer-events: auto; }
+.home-rows::-webkit-scrollbar { display: none; }
+.home-rows .meta-row { padding-bottom: 48px; }
+.home-rows .empty-note { padding-top: var(--sp-2); }
+
+/* ---- Trailer previews ---- */
 /* Discover: the Trailer button over the focused poster */
 .meta-grid { position: relative; }
 .meta-grid .trailer-pill { /* beats .focusable:focus (position: relative) */
@@ -630,6 +668,9 @@ button.list-item:focus .kv-label { color: rgba(10, 11, 16, .68); }
   width: 380px;
   display: flex;
   flex-direction: column;
+  /* older Chromium start-aligns a button's children: the thumbnail, which
+     has no width of its own, collapsed to nothing */
+  align-items: stretch;
 }
 .episode-item:focus { outline: none; z-index: 5; }
 .episode-thumb {
@@ -1067,3 +1108,51 @@ button.list-item:focus .li-sub.error { color: #b8262f; }
 .ha-setup-state.error { color: var(--danger); }
 .ha-setup-note { margin-top: var(--sp-3); font-size: 18px; color: var(--text-faint); }
 .ha-setup .btn-row { margin-bottom: 0; }
+
+/* ---- For You ---- */
+.foryou-basis { color: var(--text-dim); font-size: 20px; margin-top: calc(-1 * var(--sp-3)); }
+.foryou-chips { margin: var(--sp-5) 0 var(--sp-3); }
+
+/* ---- Like / dislike (title page) ---- */
+.rate-btn { padding: 0 var(--sp-4); }
+.rate-btn.on { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); }
+.rate-btn.on:focus { color: var(--on-focus); }
+
+/* ---- Profiles ---- */
+.profile-gate-backdrop { background: #0a0b10; }
+.profile-gate { display: flex; flex-direction: column; align-items: center; gap: var(--sp-7); }
+.profile-gate-title { font-size: 52px; font-weight: 700; letter-spacing: -.02em; margin: 0; }
+.profile-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-6); max-width: 1500px; }
+.profile-tile { display: flex; flex-direction: column; align-items: center; gap: var(--sp-4); width: 200px; }
+.profile-tile:focus { outline: none; }
+.profile-avatar {
+  position: relative;
+  width: 180px; height: 180px;
+  border-radius: var(--r-xl);
+  background: var(--surface-2);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 84px; font-weight: 700;
+  color: var(--text-dim);
+}
+.profile-avatar .ico { font-size: 72px; }
+.profile-tile.current .profile-avatar { box-shadow: inset 0 0 0 3px var(--accent); }
+.profile-tile:focus .profile-avatar { background: var(--text); color: var(--on-focus); transform: scale(1.06); }
+.profile-lock {
+  position: absolute; right: 10px; bottom: 10px;
+  width: 44px; height: 44px; border-radius: 50%;
+  background: rgba(0, 0, 0, .7); color: var(--text);
+  display: flex; align-items: center; justify-content: center;
+}
+.profile-avatar .profile-lock .ico { font-size: 24px; }
+.profile-name { font-size: 24px; font-weight: 600; color: var(--text-dim); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-tile:focus .profile-name { color: var(--text); }
+.pin-modal { align-items: center; min-width: 560px; }
+.pin-modal:focus { outline: none; }
+.pin-dots { display: flex; gap: var(--sp-5); margin: var(--sp-3) 0 var(--sp-5); }
+.pin-dot {
+  width: 64px; height: 64px; border-radius: var(--r-md);
+  background: var(--surface-2);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 34px; font-weight: 700;
+}
+.pin-dot.on { background: var(--accent); color: var(--text); }

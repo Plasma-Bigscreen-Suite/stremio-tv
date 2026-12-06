@@ -358,8 +358,10 @@ void HomeAssistant::startLink() {
     const QByteArray clientId = QStringLiteral("stremio_tv_%1").arg(settings_.box).toUtf8();
     L->mosq = mosquitto_new(clientId.constData(), true, L.get());
     if (!L->mosq) {
+        // GCOVR_EXCL_START: the client ID is sanitized, so mosquitto_new fails only when memory runs out
         setStatus(QStringLiteral("error"), QStringLiteral("Could not start the MQTT client"));
         return;
+        // GCOVR_EXCL_STOP
     }
     mosquitto_threaded_set(L->mosq, true);
     mosquitto_will_set(L->mosq, L->availabilityTopic.constData(), 7, "offline", 1, true);

@@ -1,5 +1,11 @@
-// Persistence via localStorage: installed addons, settings, watch progress,
-// search history.
+// Persistence via localStorage: installed addons, settings, and per profile
+// watch progress, ratings and search history.
+//
+// Profiles: add-ons and settings are shared; what was watched, rated and
+// searched belongs to the active profile. The first profile ("main") keeps
+// the keys the app has always used, so existing data is simply its data;
+// other profiles live under stv.p.<id>.*. The guest profile keeps nothing:
+// its writes are dropped.
 
 const KEYS = {
   addons: 'stv.addons',
@@ -7,7 +13,12 @@ const KEYS = {
   library: 'stv.library',
   auth: 'stv.auth',
   searchHistory: 'stv.searchHistory',
+  profiles: 'stv.profiles',
+  activeProfile: 'stv.activeProfile',
 };
+const MAIN_PROFILE = 'main';
+const GUEST_PROFILE = 'guest';
+const PROFILE_DATA = ['library', 'ratings', 'searchHistory'];
 const SEARCH_HISTORY_MAX = 20;
 
 function read(key, fallback) {
@@ -22,6 +33,78 @@ function read(key, fallback) {
 function write(key, value) {
   localStorage.setItem(key, JSON.stringify(value));
 }
+
+// ---- profiles ----
+// [{ id, name, pin }] — pin is a salted hash of the arrow-key PIN, or absent.
+let activeProfile = null; // id; the guest profile is never stored as active
+
+function profileList() {
+  const list = read(KEYS.profiles, null);
+  return Array.isArray(list) && list.length ? list : [{ id: MAIN_PROFILE, name: 'Main' }];
+}
+
+function activeProfileId() {
+  if (activeProfile === null) {
+    const stored = localStorage.getItem(KEYS.activeProfile);
+    activeProfile = profileList().some((p) => p.id === stored) ? stored : profileList()[0].id;
+  }
+  return activeProfile;
+}
+
+function profileKey(base, id = activeProfileId()) {
+  return id === MAIN_PROFILE ? `stv.${base}` : `stv.p.${id}.${base}`;
+}
+
+// Read/write a value that belongs to the active profile.
+function pread(base, fallback) {
+  return activeProfileId() === GUEST_PROFILE ? fallback : read(profileKey(base), fallback);
+}
+function pwrite(base, value) {
+  if (activeProfileId() !== GUEST_PROFILE) write(profileKey(base), value);
+}
+
+export const Profiles = {
+  GUEST: GUEST_PROFILE,
+  list: profileList,
+  active() {
+    const id = activeProfileId();
+    return id === GUEST_PROFILE ? { id, name: 'Guest', guest: true } : profileList().find((p) => p.id === id);
+  },
+  isGuest: () => activeProfileId() === GUEST_PROFILE,
+  // The profile the app starts in, or null when someone has to choose (more
+  // than one profile, or a locked one).
+  startup() {
+    const list = profileList();
+    return list.length === 1 && !list[0].pin ? list[0] : null;
+  },
+  setActive(id) {
+    if (id !== GUEST_PROFILE && !profileList().some((p) => p.id === id)) return;
+    activeProfile = id;
+    if (id !== GUEST_PROFILE) localStorage.setItem(KEYS.activeProfile, id);
+  },
+  add(name) {
+    const profile = { id: 'p' + Date.now().toString(36), name: name.trim().slice(0, 24) };
+    write(KEYS.profiles, [...profileList(), profile]);
+    return profile;
+  },
+  update(id, patch) {
+    write(KEYS.profiles, profileList().map((p) => {
+      if (p.id !== id) return p;
+      const next = { ...p, ...patch };
+      if (!next.pin) delete next.pin;
+      return next;
+    }));
+  },
+  // Removes the profile and everything it watched, rated and searched. The
+  // main profile holds the original data and stays.
+  remove(id) {
+    if (id === MAIN_PROFILE) return false;
+    write(KEYS.profiles, profileList().filter((p) => p.id !== id));
+    PROFILE_DATA.forEach((base) => localStorage.removeItem(profileKey(base, id)));
+    if (activeProfile === id) { activeProfile = null; localStorage.removeItem(KEYS.activeProfile); }
+    return true;
+  },
+};
 
 export const DEFAULT_SETTINGS = {
   streamingServer: '',     // e.g. http://127.0.0.1:11470 — enables torrent (infoHash) streams
@@ -61,31 +144,52 @@ export const Storage = {
   },
 
   // ---- search history: newest first, no duplicates (case-insensitive) ----
-  getSearchHistory: () => read(KEYS.searchHistory, []),
+  getSearchHistory: () => pread('searchHistory', []),
   addSearchHistory(query) {
     const q = (query || '').trim();
     if (q.length < 2) return;
     const rest = this.getSearchHistory().filter((h) => h.toLowerCase() !== q.toLowerCase());
-    write(KEYS.searchHistory, [q, ...rest].slice(0, SEARCH_HISTORY_MAX));
+    pwrite('searchHistory', [q, ...rest].slice(0, SEARCH_HISTORY_MAX));
   },
-  clearSearchHistory: () => localStorage.removeItem(KEYS.searchHistory),
+  clearSearchHistory: () => pwrite('searchHistory', []),
 
   // ---- library / watch progress ----
   // entries keyed `${type}:${id}`:
-  // { type, id, name, poster, videoId, videoLabel, time, duration, updatedAt }
-  getLibrary: () => read(KEYS.library, {}),
+  // { type, id, name, poster, videoId, videoLabel, time, duration, updatedAt,
+  //   genres, source: { url, title, bingeGroup } — the stream it was played from }
+  getLibrary: () => pread('library', {}),
   getLibraryEntry(type, id) {
     return this.getLibrary()[`${type}:${id}`] || null;
   },
   saveProgress(entry) {
     const lib = this.getLibrary();
     lib[`${entry.type}:${entry.id}`] = { ...entry, updatedAt: Date.now() };
-    write(KEYS.library, lib);
+    pwrite('library', lib);
   },
   removeLibraryEntry(type, id) {
     const lib = this.getLibrary();
     delete lib[`${type}:${id}`];
-    write(KEYS.library, lib);
+    pwrite('library', lib);
+  },
+
+  // ---- ratings: keyed `${type}:${id}` ----
+  // { type, id, name, poster, genres, value: 1 (liked) | -1 (disliked), ratedAt }
+  getRatings: () => pread('ratings', {}),
+  getRating(type, id) {
+    return this.getRatings()[`${type}:${id}`]?.value || 0;
+  },
+  // value 0 clears the rating.
+  setRating(meta, value) {
+    const ratings = this.getRatings();
+    const key = `${meta.type}:${meta.id}`;
+    if (!value) delete ratings[key];
+    else {
+      ratings[key] = {
+        type: meta.type, id: meta.id, name: meta.name, poster: meta.poster,
+        genres: Array.isArray(meta.genres) ? meta.genres : [], value, ratedAt: Date.now(),
+      };
+    }
+    pwrite('ratings', ratings);
   },
   continueWatching() {
     return Object.values(this.getLibrary())

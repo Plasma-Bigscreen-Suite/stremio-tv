@@ -1,4 +1,5 @@
 #include "phonesetup.h"
+#include "phonesetup_p.h"
 #include "third_party/qrcodegen/qrcodegen.hpp"
 #include <QBuffer>
 #include <QImage>
@@ -14,11 +15,12 @@
 
 namespace {
 constexpr quint16 kPreferredPort = 8765;
-constexpr int kLifetimeMs = 5 * 60 * 1000;
 constexpr int kMaxRequestBytes = 16 * 1024;
 constexpr int kMaxBadRequests = 20;
 const char *const kHaService = "_home-assistant._tcp.local";
+} // namespace
 
+namespace phonesetup {
 // Private, link-local and loopback addresses: the setup page answers on the
 // LAN only, even if the box happens to be reachable from further away.
 bool isLanAddress(QHostAddress a) {
@@ -34,20 +36,31 @@ bool isLanAddress(QHostAddress a) {
     return (v6[0] & 0xFE) == 0xFC || (v6[0] == 0xFE && (v6[1] & 0xC0) == 0x80);
 }
 
+QString pickLanAddress(const QList<QHostAddress> &ipv4Candidates) {
+    for (const QHostAddress &ip : ipv4Candidates) {
+        if (isLanAddress(ip)) return ip.toString();
+    }
+    return ipv4Candidates.isEmpty() ? QStringLiteral("127.0.0.1") : ipv4Candidates.first().toString();
+}
+
+} // namespace phonesetup
+
+namespace {
+using phonesetup::isLanAddress;
+using phonesetup::mdnsQuery;
+using phonesetup::parseMdnsAnswer;
+
 QString lanAddress() {
-    QString fallback;
+    QList<QHostAddress> candidates;
     for (const QNetworkInterface &iface : QNetworkInterface::allInterfaces()) {
         const auto flags = iface.flags();
         if (!(flags & QNetworkInterface::IsUp) || !(flags & QNetworkInterface::IsRunning)
             || (flags & QNetworkInterface::IsLoopBack)) continue;
         for (const QNetworkAddressEntry &entry : iface.addressEntries()) {
-            const QHostAddress ip = entry.ip();
-            if (ip.protocol() != QAbstractSocket::IPv4Protocol) continue;
-            if (isLanAddress(ip)) return ip.toString();
-            if (fallback.isEmpty()) fallback = ip.toString();
+            if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol) candidates << entry.ip();
         }
     }
-    return fallback.isEmpty() ? QStringLiteral("127.0.0.1") : fallback;
+    return phonesetup::pickLanAddress(candidates);
 }
 
 QString oneTimeCode() {
@@ -112,9 +125,17 @@ const char kPageNotFound[] =
     "<h1>Link expired</h1><p>On the TV, open Settings &rarr; Home Assistant &rarr; Set up with phone "
     "and scan the new code.</p>";
 
+} // namespace
+
 // ---- mDNS: one-shot "legacy unicast" query (RFC 6762 §6.7) -----------------
 // Sent from an ordinary port, so responders answer us directly and nothing
 // has to share port 5353 with the system's mDNS daemon.
+
+namespace phonesetup {
+namespace {
+bool readName(const QByteArray &p, int &pos, QString &out);
+quint16 be16(const QByteArray &p, int i);
+}
 
 QByteArray mdnsQuery() {
     QByteArray q("\0\0\0\0\0\1\0\0\0\0\0\0", 12); // id, flags, 1 question
@@ -126,6 +147,7 @@ QByteArray mdnsQuery() {
     return q;
 }
 
+namespace {
 bool readName(const QByteArray &p, int &pos, QString &out) {
     QStringList labels;
     int i = pos, jumps = 0;
@@ -153,6 +175,7 @@ bool readName(const QByteArray &p, int &pos, QString &out) {
 }
 
 quint16 be16(const QByteArray &p, int i) { return quint16((quint8(p[i]) << 8) | quint8(p[i + 1])); }
+} // namespace
 
 // HA's address from an answer to our query: its A record, or the sender.
 QString parseMdnsAnswer(const QByteArray &p, const QHostAddress &sender) {
@@ -185,9 +208,10 @@ QString parseMdnsAnswer(const QByteArray &p, const QHostAddress &sender) {
     const quint32 ip = sender.toIPv4Address(&v4);
     return v4 ? QHostAddress(ip).toString() : sender.toString();
 }
-} // namespace
+} // namespace phonesetup
 
-PhoneSetup::PhoneSetup(QObject *parent) : QObject(parent), server_(new QTcpServer(this)) {
+PhoneSetup::PhoneSetup(QObject *parent, int lifetimeMs, const QHostAddress &listen)
+    : QObject(parent), server_(new QTcpServer(this)), lifetimeMs_(lifetimeMs), listen_(listen) {
     expiry_.setSingleShot(true);
     connect(&expiry_, &QTimer::timeout, this, [this] {
         stop();
@@ -203,10 +227,10 @@ QVariantMap PhoneSetup::start(const MqttSettings &current) {
     code_ = oneTimeCode();
     badRequests_ = 0;
     if (!server_->isListening()
-        && !server_->listen(QHostAddress::Any, kPreferredPort) && !server_->listen(QHostAddress::Any, 0)) {
+        && !server_->listen(listen_, kPreferredPort) && !server_->listen(listen_, 0)) {
         return { { "error", QStringLiteral("Could not start the setup page: %1").arg(server_->errorString()) } };
     }
-    expiry_.start(kLifetimeMs);
+    expiry_.start(lifetimeMs_);
     queryMdns();
     QTimer::singleShot(1000, this, &PhoneSetup::queryMdns);
     QTimer::singleShot(3000, this, &PhoneSetup::queryMdns);

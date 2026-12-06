@@ -10,7 +10,18 @@
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 #include <clocale>
 
+#ifdef STREMIO_TV_COVERAGE
+#include <csignal>
+extern "C" void __gcov_dump(void);
+// The session (and the test) ends the app with SIGTERM. A coverage build
+// writes its counters first, then dies of the signal as it otherwise would.
+static void dumpCoverageAndDie(int sig) { __gcov_dump(); std::signal(sig, SIG_DFL); std::raise(sig); }
+#endif
+
 int main(int argc, char **argv) {
+#ifdef STREMIO_TV_COVERAGE
+    std::signal(SIGTERM, dumpCoverageAndDie);
+#endif
     // MpvVideo renders with OpenGL; make Qt Quick use it on Wayland and X11.
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     // TV boxes: play without a click. Merged with any user-provided flags.

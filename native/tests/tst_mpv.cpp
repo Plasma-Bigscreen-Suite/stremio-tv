@@ -1,0 +1,209 @@
+// MpvController with a real libmpv that outputs nothing (vo=null, ao=null), and MpvItem
+// following its controller. The sample is test/lib/sample.webm.
+#include "mpvcontroller.h"
+#include "mpvitem.h"
+#include "support.h"
+#include <QFile>
+#include <QGuiApplication>
+#include <QSignalSpy>
+#include <clocale>
+
+namespace {
+const QString kSample = QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample.webm");
+
+// endFile's reason and error once it arrives.
+struct Ending {
+    QString reason, error;
+};
+
+Ending waitForEnd(QSignalSpy &spy, int ms = 15000) {
+    if (spy.isEmpty() && !spy.wait(ms)) return {QStringLiteral("<none>"), {}};
+    const auto args = spy.takeFirst();
+    return {args.at(0).toString(), args.at(1).toString()};
+}
+
+bool hasProperty(const QSignalSpy &spy, const QString &name) {
+    for (const auto &args : spy)
+        if (args.at(0).toString() == name) return true;
+    return false;
+}
+
+void options(const QByteArray &extra = {}) {
+    qputenv("STREMIO_TV_MPV_OPTIONS", "vo=null,ao=null" + (extra.isEmpty() ? QByteArray() : "," + extra));
+}
+}
+
+class TestMpv : public QObject {
+    Q_OBJECT
+private slots:
+    void initTestCase() {
+        QVERIFY(QFile::exists(kSample));
+        // libmpv needs C number formatting; the application gets it from main().
+        std::setlocale(LC_NUMERIC, "C");
+        qunsetenv("STREMIO_TV_MPV_LOG");
+        options();
+    }
+    void init() { options(); }
+
+    void available() {
+        MpvController mpv;
+        QVERIFY(mpv.available());
+        QVERIFY(mpv.core()->handle);
+        QCOMPARE(mpv.core()->controller, &mpv);
+        QCOMPARE(mpv.getProperty(QStringLiteral("idle-active")).toBool(), true);
+    }
+
+    void optionsAndProperties() {
+        MpvController mpv;
+        QVERIFY(mpv.available());
+        mpv.setOption(QStringLiteral("mute"), true);
+        mpv.setOption(QStringLiteral("volume"), 70);
+        mpv.setOption(QStringLiteral("speed"), 1.5);
+        mpv.setOption(QStringLiteral("loop-file"), QStringLiteral("inf"));
+        mpv.setOption(QStringLiteral("volume-max"), QVariant::fromValue<qlonglong>(150));
+        QVERIFY(support::waitFor([&] { return mpv.getProperty(QStringLiteral("loop-file")).toString() == QLatin1String("inf"); }));
+        QCOMPARE(mpv.getProperty(QStringLiteral("mute")).toBool(), true);
+        QCOMPARE(mpv.getProperty(QStringLiteral("volume")).toDouble(), 70.0);
+        QCOMPARE(mpv.getProperty(QStringLiteral("speed")).toDouble(), 1.5);
+        QCOMPARE(mpv.getProperty(QStringLiteral("volume-max")).toDouble(), 150.0);
+        QVERIFY(!mpv.getProperty(QStringLiteral("no-such-property")).isValid());
+        const auto some = mpv.getProperties({QStringLiteral("speed"), QStringLiteral("no-such-property"), QStringLiteral("mute")});
+        QCOMPARE(some.keys(), (QStringList{QStringLiteral("mute"), QStringLiteral("speed")}));
+        // Nothing to run.
+        mpv.command({});
+    }
+
+    void playsToTheEnd() {
+        MpvController mpv;
+        QSignalSpy loaded(&mpv, &MpvController::fileLoaded);
+        QSignalSpy ended(&mpv, &MpvController::endFile);
+        QSignalSpy changed(&mpv, &MpvController::propertyChanged);
+        mpv.setOption(QStringLiteral("speed"), 4.0);
+        mpv.command({QStringLiteral("loadfile"), kSample, QStringLiteral("replace")});
+        QVERIFY(loaded.wait(10000));
+        QVERIFY(hasProperty(changed, QStringLiteral("duration")));
+        // Seeking and pausing flush the throttled position first.
+        mpv.setOption(QStringLiteral("pause"), true);
+        mpv.command({QStringLiteral("seek"), QStringLiteral("1"), QStringLiteral("absolute")});
+        QVERIFY(support::waitFor([&] { return hasProperty(changed, QStringLiteral("seeking")); }));
+        mpv.setOption(QStringLiteral("pause"), false);
+        const auto end = waitForEnd(ended, 30000);
+        QCOMPARE(end.reason, QStringLiteral("eof"));
+        QVERIFY(end.error.isEmpty());
+        QVERIFY(hasProperty(changed, QStringLiteral("time-pos")));
+        QVERIFY(hasProperty(changed, QStringLiteral("eof-reached")) || hasProperty(changed, QStringLiteral("idle-active")));
+    }
+
+    void endReasons() {
+        MpvController mpv;
+        QSignalSpy loaded(&mpv, &MpvController::fileLoaded);
+        QSignalSpy ended(&mpv, &MpvController::endFile);
+
+        mpv.command({QStringLiteral("loadfile"), QStringLiteral(TEST_SOURCE_DIR "/no/such/file.webm")});
+        auto end = waitForEnd(ended);
+        QCOMPARE(end.reason, QStringLiteral("error"));
+        QVERIFY(!end.error.isEmpty());
+
+        QTemporaryDir dir;
+        QFile list(dir.filePath(QStringLiteral("list.m3u")));
+        QVERIFY(list.open(QIODevice::WriteOnly));
+        list.write(kSample.toUtf8() + "\n");
+        list.close();
+        mpv.setOption(QStringLiteral("pause"), true);
+        mpv.command({QStringLiteral("loadfile"), list.fileName()});
+        end = waitForEnd(ended);
+        QCOMPARE(end.reason, QStringLiteral("redirect"));
+        QVERIFY(loaded.wait(10000));
+        mpv.command({QStringLiteral("stop")});
+        end = waitForEnd(ended);
+        QCOMPARE(end.reason, QStringLiteral("stop"));
+
+        mpv.command({QStringLiteral("loadfile"), kSample});
+        QVERIFY(loaded.wait(10000));
+        mpv.command({QStringLiteral("quit")});
+        end = waitForEnd(ended);
+        QCOMPARE(end.reason, QStringLiteral("quit"));
+        // After the shutdown event the controller takes no more events.
+        QTest::qWait(200);
+        QVERIFY(ended.isEmpty());
+    }
+
+    void invalidOptionIsIgnored() {
+        options("no-such-option=1,loop-file=inf");
+        QTest::ignoreMessage(QtWarningMsg, "Ignoring invalid mpv option no-such-option=1");
+        MpvController mpv;
+        QVERIFY(mpv.available());
+        QCOMPARE(mpv.getProperty(QStringLiteral("loop-file")).toString(), QStringLiteral("inf"));
+    }
+
+    void failedInitialisation() {
+        // Encoding into a file whose format nothing knows: mpv_initialize gives up.
+        options("o=/nonexistent/out.badext,of=no-such-format");
+        QTest::ignoreMessage(QtWarningMsg, "mpv_initialize failed");
+        MpvController mpv;
+        QVERIFY(!mpv.available());
+        expectInert(mpv);
+    }
+
+    // libmpv refuses to start unless numbers are formatted the C way.
+    void nonCNumberLocale() {
+        const char *set = std::setlocale(LC_NUMERIC, "en_US.UTF-8");
+        if (!set) set = std::setlocale(LC_NUMERIC, "de_DE.UTF-8");
+        REQUIRE(set, "needs the en_US.UTF-8 locale");
+        QTest::ignoreMessage(QtWarningMsg, "mpv_create failed");
+        MpvController mpv;
+        std::setlocale(LC_NUMERIC, "C");
+        QVERIFY(!mpv.available());
+        expectInert(mpv);
+    }
+
+    void itemFollowsItsController() {
+        auto *first = new MpvController;
+        MpvController second;
+        {
+            MpvItem item;
+            QSignalSpy changed(&item, &MpvItem::controllerChanged);
+            QVERIFY(!item.core());
+            item.setController(first);
+            QCOMPARE(item.controller(), first);
+            QCOMPARE(first->core()->item, &item);
+            item.setController(first);
+            QCOMPARE(changed.count(), 1);
+            item.setController(&second);
+            QVERIFY(!first->core()->item);
+            QCOMPARE(second.core()->item, &item);
+            item.setController(nullptr);
+            QVERIFY(!item.core());
+            QVERIFY(!second.core()->item);
+            QCOMPARE(changed.count(), 3);
+            item.setController(first);
+            // The controller goes first; the item keeps the core alive.
+            const auto core = first->core();
+            delete first;
+            QVERIFY(!item.controller());
+            QCOMPARE(item.core(), core);
+            QVERIFY(core->handle);
+            QVERIFY(!core->controller);
+            QCOMPARE(core->item, &item);
+        }
+        // The item went first.
+        MpvItem other;
+        other.setController(&second);
+        QCOMPARE(second.core()->item, &other);
+    }
+
+private:
+    void expectInert(MpvController &mpv) {
+        QSignalSpy changed(&mpv, &MpvController::propertyChanged);
+        mpv.command({QStringLiteral("loadfile"), kSample});
+        mpv.setOption(QStringLiteral("pause"), true);
+        QVERIFY(!mpv.getProperty(QStringLiteral("pause")).isValid());
+        QVERIFY(mpv.getProperties({QStringLiteral("pause")}).isEmpty());
+        QMetaObject::invokeMethod(&mpv, "processEvents");
+        QTest::qWait(100);
+        QVERIFY(changed.isEmpty());
+    }
+};
+
+QTEST_MAIN(TestMpv)
+#include "tst_mpv.moc"

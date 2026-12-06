@@ -37,19 +37,29 @@ const SERIES = [{
   description: 'A test series with two seasons.',
   releaseInfo: '2020-',
   genres: ['Test'],
+  background: `${BASE}/backdrop.png`,
   videos: [1, 2].flatMap((season) =>
     [1, 2, 3].map((episode) => ({
       id: `mock:series1:${season}:${episode}`,
       season,
       episode,
       title: `Episode ${episode}`,
+      // the first episode's still is listed but missing, like Cinemeta's
+      // for specials
+      thumbnail: season === 1 && episode === 1 ? `${BASE}/missing-still.jpg` : undefined,
       // the last episode airs in three days (the "next episode" line)
       released: season === 2 && episode === 3
         ? new Date(Date.now() + 3 * 86400000).toISOString()
         : `202${season}-01-0${episode}T00:00:00.000Z`,
       overview: `Season ${season}, episode ${episode} of the mock series.`,
-    }))),
+    })))
+    // a season that has only been announced: one episode, no air date
+    .concat([{ id: 'mock:series1:3:1', season: 3, episode: 1, title: 'Episode 1', released: null }]),
 }];
+
+// 1x1 dark pixel
+const BACKDROP_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 
 const MANIFEST = {
   id: 'org.stremiotv.mock',
@@ -104,7 +114,7 @@ function createServer({ streamDelayMs = 0 } = {}) {
     if ((m = p.match(/^\/meta\/(movie|series)\/(.+)\.json$/))) {
       return json(res, { meta: findMeta(m[2]) });
     }
-    if ((m = p.match(/^\/stream\/(movie|series)\/(.+)\.json$/))) {
+    if (/^\/stream\/(movie|series)\/(.+)\.json$/.test(p)) {
       // Real stream addons (AIOStreams) often take seconds to answer.
       if (streamDelayMs) await new Promise((r) => setTimeout(r, streamDelayMs));
       return json(res, {
@@ -114,8 +124,12 @@ function createServer({ streamDelayMs = 0 } = {}) {
         ],
       });
     }
-    if ((m = p.match(/^\/subtitles\/(movie|series)\/(.+?)(\/.*)?\.json$/))) {
+    if (/^\/subtitles\/(movie|series)\/(.+?)(\/.*)?\.json$/.test(p)) {
       return json(res, { subtitles: [{ id: 'mock-en', lang: 'eng', url: `${BASE}/sample.srt` }] });
+    }
+    if (p === '/backdrop.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' });
+      return res.end(BACKDROP_PNG);
     }
     if (p === '/sample.srt') {
       res.writeHead(200, { 'Content-Type': 'application/x-subrip', 'Access-Control-Allow-Origin': '*' });
