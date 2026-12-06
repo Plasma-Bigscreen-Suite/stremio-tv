@@ -12,9 +12,7 @@
 
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
-const https = require('https');
-const { spawn, execFile, execFileSync } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const { randomUUID } = require('crypto');
 const { CdpPage } = require('../lib/cdp-page.js');
 const { PNG } = require('playwright-core/lib/utilsBundle');
@@ -66,36 +64,12 @@ function recordPeak(source, ms) {
   });
 }
 
-// Stands in for YouTube's embed host over HTTPS (a throwaway self-signed certificate; the app
-// is told to map the host here and accept it) and records each request's Referer.
-async function startEmbedProbe() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'embed-probe-'));
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', `/CN=${EMBED_HOST}`,
-    '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem')], { stdio: 'ignore' });
-  const requests = [];
-  const server = https.createServer({
-    key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')),
-  }, (req, res) => {
-    requests.push({ path: req.url, referer: req.headers.referer || null });
-    res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end('<!doctype html><title>probe</title>');
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  fs.rmSync(dir, { recursive: true, force: true });
-  return { port: server.address().port, requests, close: () => new Promise((resolve) => server.close(() => resolve())) };
-}
-
 flow('native shell end to end', async ({ check, cleanup }) => {
   const addon = mockAddon.createServer().listen(mockAddon.PORT);
   cleanup(() => new Promise((resolve) => { addon.closeAllConnections?.(); addon.close(() => resolve()); }));
   fs.mkdirSync(SHOT_DIR, { recursive: true });
-  const probe = await startEmbedProbe();
-  cleanup(() => probe.close());
 
-  // Chromium switches on the command line (Qt WebEngine passes on what follows
-  // --webEngineArgs): the trailer host resolves to the local probe, whose certificate is
-  // self-signed.
-  const app = spawn(BIN, ['--webEngineArgs', `--host-resolver-rules=MAP ${EMBED_HOST} 127.0.0.1`, '--ignore-certificate-errors'], {
+  const app = spawn(BIN, [], {
     env: {
       ...process.env,
       STREMIO_TV_TEST: '1',
@@ -367,6 +341,17 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   await check('proxyFetch returns subtitle text', fetched.ok && fetched.body.includes('-->'), `status ${fetched.status}`);
 
   // ---- Trailer embeds: YouTube plays them only when a referrer names the app ----
+  // DevTools holds every request to the trailer host after the app's interceptor ran and
+  // answers it itself, so nothing goes out to the network.
+  const embedRequests = [];
+  page.on('Fetch.requestPaused', (e) => {
+    const headers = Object.fromEntries(Object.entries(e.request.headers).map(([k, v]) => [k.toLowerCase(), v]));
+    embedRequests.push({ path: new URL(e.request.url).pathname, referer: headers.referer || null });
+    page.send('Fetch.fulfillRequest', { requestId: e.requestId, responseCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'text/html' }],
+      body: Buffer.from('<!doctype html><title>probe</title>').toString('base64') }).catch(() => {});
+  });
+  await page.send('Fetch.enable', { patterns: [{ urlPattern: `https://${EMBED_HOST}/*`, requestStage: 'Request' }] });
   const frame = (p) => page.evaluate((src) => new Promise((resolve) => {
     const f = document.createElement('iframe');
     f.style.display = 'none';
@@ -375,14 +360,15 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     setTimeout(() => done(false), 8000);
     f.src = src;
     document.body.appendChild(f);
-  }), `https://${EMBED_HOST}:${probe.port}${p}`);
+  }), `https://${EMBED_HOST}${p}`);
   await frame('/embed/probe');
   await frame('/watch/probe');
-  const seen = (p) => probe.requests.find((r) => r.path === p);
+  await page.send('Fetch.disable');
+  const seen = (p) => embedRequests.find((r) => r.path === p);
   await check('trailer embed requests name the app as referrer',
-    seen('/embed/probe')?.referer === 'https://io.github.shreyasajj.stremiotv/', JSON.stringify(probe.requests));
+    seen('/embed/probe')?.referer === 'https://io.github.shreyasajj.stremiotv/', JSON.stringify(embedRequests));
   await check('other pages of the trailer host get no referrer', !!seen('/watch/probe') && !seen('/watch/probe').referer,
-    JSON.stringify(probe.requests));
+    JSON.stringify(embedRequests));
 
   // ---- Home Assistant over MQTT, against a real Mosquitto ----
   let broker = null;

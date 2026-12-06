@@ -32,6 +32,7 @@ class CdpPage {
     this.seq = 0;
     this.pending = new Map();
     this.errorHandlers = [];
+    this.eventHandlers = new Map();
     this.log = [];
     this._opened = new Promise((resolve, reject) => {
       ws.onopen = resolve;
@@ -44,6 +45,8 @@ class CdpPage {
         this.pending.delete(msg.id);
         if (msg.error) reject(new Error(`${msg.error.message} ${msg.error.data || ''}`));
         else resolve(msg.result);
+      } else if (this.eventHandlers.has(msg.method)) {
+        this.eventHandlers.get(msg.method).forEach((h) => h(msg.params));
       } else if (msg.method === 'Log.entryAdded') {
         // Browser-side messages (failed loads, interventions): kept for failure reports.
         const e = msg.params.entry;
@@ -71,6 +74,11 @@ class CdpPage {
   }
 
   onPageError(handler) { this.errorHandlers.push(handler); }
+  // Any other DevTools event, e.g. on('Fetch.requestPaused', (params) => …).
+  on(method, handler) {
+    if (!this.eventHandlers.has(method)) this.eventHandlers.set(method, []);
+    this.eventHandlers.get(method).push(handler);
+  }
 
   async evaluate(fn, arg) {
     const expression = `(${fn})(${arg === undefined ? '' : JSON.stringify(arg)})`;
