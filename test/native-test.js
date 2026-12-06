@@ -29,6 +29,16 @@ function check(name, cond, info = '') {
   if (!cond) failures++;
 }
 
+// Shared memory in use (Chromium and PulseAudio keep buffers there; a container has 64 MB).
+function shmUsage() {
+  try {
+    const st = fs.statfsSync('/dev/shm');
+    const mb = (blocks) => Math.round(blocks * st.bsize / 1048576);
+    const files = fs.readdirSync('/dev/shm').length;
+    return `/dev/shm: ${mb(st.blocks - st.bfree)} of ${mb(st.blocks)} MB used, ${files} files`;
+  } catch (e) { return `/dev/shm: ${e.message}`; }
+}
+
 async function waitFor(fn, { timeout = 15000, interval = 200 } = {}) {
   const end = Date.now() + timeout;
   for (;;) {
@@ -65,6 +75,11 @@ function recordPeak(source, ms) {
       ...process.env,
       STREMIO_TV_TEST: '1',
       QTWEBENGINE_REMOTE_DEBUGGING: `127.0.0.1:${CDP_PORT}`,
+      // A container's /dev/shm is 64 MB. Chromium keeps its shared memory there (compositor
+      // frames, and a 2 MB pipe per file:// load), and a page reload ran it out: module loads
+      // then failed with net::ERR_FAILED, or the web process was killed. The flag moves that
+      // memory to /tmp; outside a container it changes nothing that matters.
+      QTWEBENGINE_CHROMIUM_FLAGS: `${process.env.QTWEBENGINE_CHROMIUM_FLAGS || ''} --disable-dev-shm-usage`.trim(),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -73,7 +88,7 @@ function recordPeak(source, ms) {
     for (const line of String(d).split('\n')) {
       if (!line.trim()) continue;
       appLog.push(line);
-      if (process.env.VERBOSE || /\[mpv\]|GL:|error|Error|FAIL|terminated/.test(line)) console.log('  app:', line);
+      if (process.env.VERBOSE || /\[mpv\]|GL:|error|Error|ERROR|FATAL|FAIL|terminated/.test(line)) console.log('  app:', line);
     }
   };
   app.stdout.on('data', onOutput);
@@ -135,7 +150,14 @@ function recordPeak(source, ms) {
   check('native bridge exposes window.shell', true);
   check('embedded mpv is available', await page.evaluate(() => !!window.shell.mpv));
 
+  // Let the first start finish before reloading: it installs the default addons over the
+  // network (up to 15 s each) and then renders Home. Reloading in the middle aborts that, and
+  // the old page could still write its addons over the ones seeded below.
+  check('first start finishes', !!await waitFor(() => page.evaluate(() => localStorage.getItem('stv.firstRunDone') === '1'
+    && !!window.stremioTV?.router && !!document.querySelector('#screens .screen')), { timeout: 45000, interval: 250 }));
+
   // Seed the mock addon + skip first run, then reload into it.
+  console.log('  ' + shmUsage());
   const manifest = await (await fetch(`${mockAddon.BASE}/manifest.json`)).json();
   await page.evaluate(([m, base]) => {
     localStorage.clear();
@@ -144,7 +166,24 @@ function recordPeak(source, ms) {
     window.__beforeMockReload = true;
   }, [manifest, mockAddon.BASE]);
   await page.reload();
-  await page.waitForFunction(() => !window.__beforeMockReload && !!window.shell?.bridge && !!window.stremioTV?.router);
+  await page.waitForFunction(() => !window.__beforeMockReload && !!window.shell?.bridge && !!window.stremioTV?.router)
+    .catch(async (e) => {
+      // Say what the reloaded page is missing before giving up.
+      const state = await page.evaluate(() => ({
+        beforeReload: !!window.__beforeMockReload, readyState: document.readyState, url: location.href,
+        qt: typeof qt, transport: typeof qt !== 'undefined' && !!qt.webChannelTransport,
+        shellReady: !!window.shellReady, shell: !!window.shell, bridge: !!window.shell?.bridge,
+        stremioTV: !!window.stremioTV, screens: document.querySelectorAll('.screen').length,
+        navigation: performance.getEntriesByType('navigation').map((n) => `${n.type} ${Math.round(n.duration)}ms`),
+        resources: performance.getEntriesByType('resource').filter((r) => r.name.startsWith('file:'))
+          .map((r) => `${r.name.split('/').pop()} ${Math.round(r.duration)}ms`).join(' '),
+      })).catch((err) => `evaluate failed: ${err.message}`);
+      console.log('  ' + shmUsage());
+      console.log('browser log:\n  ' + page.log.join('\n  '));
+      console.log('after reload:', JSON.stringify(state));
+      console.log('--- last app log lines ---\n' + appLog.slice(-60).join('\n'));
+      throw e;
+    });
   await page.waitForSelector('.meta-card', { timeout: 15000 });
   await page.waitForTimeout(500);
   check('home renders the mock catalog', await page.count('h2.row-title') >= 2);
@@ -255,6 +294,17 @@ function recordPeak(source, ms) {
   check('Resume offered on detail', (await page.text('.screen:not(.hidden)')).includes('Resume'));
 
   // ---- Resume starts where we left off ----
+  // The 30 s sample was left near its end, where a resume starts over and
+  // the check would wait for it to play back to 10 s in real time. Save a
+  // position that is actually sought to.
+  await page.evaluate(() => {
+    const lib = JSON.parse(localStorage.getItem('stv.library'));
+    for (const entry of Object.values(lib)) entry.time = 12;
+    localStorage.setItem('stv.library', JSON.stringify(lib));
+    return window.stremioTV.router.refresh();
+  });
+  await page.waitForFunction(() => [...document.querySelectorAll('.screen:not(.hidden) .focusable')]
+    .some((b) => b.textContent.includes('Resume')));
   await page.evaluate(() => [...document.querySelectorAll('.screen:not(.hidden) .focusable')]
     .find((b) => b.textContent.includes('Resume'))?.focus());
   await key('Enter');
@@ -295,6 +345,7 @@ function recordPeak(source, ms) {
   await nativeBridgeChecks();
   await require('./mpris-checks.js').mprisChecks({ page, key, mpvGet, check, waitFor, appExited: () => appExited });
 
+  console.log('  ' + shmUsage());
   check('app still running', !appExited);
   page.close();
   stopping = true;
@@ -350,9 +401,11 @@ function recordPeak(source, ms) {
     check('bridge: resume opens existing stream selection', resume.ok && resume.result.delivery === 'stream_selection');
     await key('Enter');
     check('bridge: stored playback reaches libmpv', !!await waitFor(async () => (await mpvGet('time-pos')) > 10, {timeout:15000}));
+    // The state is published on player events: wait for the one that
+    // follows the resume seek, not the first "playing" (position 0).
     const media = await waitFor(async () => {
       const state = (await call('get_state')).result?.media;
-      return state?.state === 'playing' && state?.duration > 0 ? state : null;
+      return state?.state === 'playing' && state?.duration > 0 && state.position >= 10 ? state : null;
     });
     check('bridge: native title, duration, position and content ID', media?.title === 'Mock Movie 1' && media.content_id === 'mock:movie1'
       && media.position >= 10 && !!media.updated_at);

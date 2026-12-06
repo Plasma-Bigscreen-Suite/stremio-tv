@@ -195,7 +195,7 @@ async function playbackChecks(ctx) {
   const { page, key, mpvGet, check, waitFor } = ctx;
   const show = (v) => JSON.stringify(v).slice(0, 300);
   const hidden = () => page.evaluate(() => document.getElementById('player-root').classList.contains('hidden'));
-  const status = (want) => waitFor(async () => (await get('PlaybackStatus')) === want, { timeout: 5000 });
+  const status = (want) => waitFor(async () => (await get('PlaybackStatus')) === want, { timeout: 10000 });
   const near = (a, b, tolerance) => typeof a === 'number' && Math.abs(a - b) < tolerance;
 
   // ---- Nothing to control ----
@@ -221,11 +221,11 @@ async function playbackChecks(ctx) {
   await key('Enter');
   const started = await waitFor(async () => (await get('PlaybackStatus')) === 'Playing', { timeout: 20000 });
   const announced = (want) => mon.signals().some((s) => s.member === 'PropertiesChanged' && s.props.PlaybackStatus?.value === want);
-  check('mpris: playing is announced', !!started && !!await waitFor(() => announced('Playing'), { timeout: 5000 }));
+  check('mpris: playing is announced', !!started && !!await waitFor(() => announced('Playing'), { timeout: 10000 }));
   const meta = await waitFor(async () => {
     const m = await metadata();
     return m['mpris:length'] ? m : null;
-  }, { timeout: 5000 });
+  }, { timeout: 10000 });
   check('mpris: episode metadata', meta?.['xesam:title']?.value === 'S02E02 — Episode 2'
     && meta['xesam:album']?.value === 'Mock Series' && meta['mpris:length'].type === 'int64'
     && meta['mpris:length'].value > 29000000 && meta['mpris:length'].value < 31000000
@@ -237,40 +237,46 @@ async function playbackChecks(ctx) {
     && hookState.season === 2 && hookState.episode_number === 2, show(hookState));
 
   // ---- Live position (the published snapshot only moves every 15 s) ----
+  // A slow runner can report Playing before libmpv's clock moves: wait for it, then poll until
+  // Position has clearly advanced, no faster than the wall clock, and agrees with libmpv.
+  await waitFor(async () => (await mpvGet('time-pos')) > 0.5, { timeout: 20000 });
   const p1 = await get('Position');
-  await page.waitForTimeout(1500);
-  const p2 = await get('Position');
-  const timePos = await mpvGet('time-pos');
-  check('mpris: position is live', p2 - p1 > 700000 && p2 - p1 < 3000000 && near(p2 / 1e6, timePos, 1),
-    `${p1} -> ${p2}, time-pos ${timePos}`);
+  const t1 = Date.now();
+  let p2 = p1, timePos = null;
+  const live = await waitFor(async () => {
+    p2 = await get('Position');
+    timePos = await mpvGet('time-pos');
+    return p2 - p1 > 700000 && p2 - p1 < (Date.now() - t1 + 1000) * 1000 && near(p2 / 1e6, timePos, 1);
+  }, { timeout: 15000 });
+  check('mpris: position is live', !!live, `${p1} -> ${p2} after ${Date.now() - t1} ms, time-pos ${timePos}`);
 
   // ---- Pause ----
   await call('Pause');
-  const pausedMpv = await waitFor(() => mpvGet('pause'), { timeout: 5000 });
+  const pausedMpv = await waitFor(() => mpvGet('pause'), { timeout: 10000 });
   const pausedStatus = await status('Paused');
   const q1 = await get('Position');
   await page.waitForTimeout(700);
   const q2 = await get('Position');
-  check('mpris: Pause', !!pausedMpv && !!pausedStatus && !!await waitFor(() => announced('Paused'), { timeout: 5000 })
+  check('mpris: Pause', !!pausedMpv && !!pausedStatus && !!await waitFor(() => announced('Paused'), { timeout: 10000 })
     && q1 === q2, `positions ${q1} ${q2}`);
 
   // ---- Seeks while paused ----
   const track = (await metadata())['mpris:trackid']?.value;
   const seekedSignals = () => mon.signals().filter((s) => s.member === 'Seeked');
   await call('SetPosition', `objpath:${track}`, 'int64:3000000');
-  const atThree = await waitFor(async () => near(await mpvGet('time-pos'), 3, 1), { timeout: 5000 });
-  const seekedThree = await waitFor(() => seekedSignals().find((s) => near(s.seeked, 3000000, 1000000)), { timeout: 5000 });
+  const atThree = await waitFor(async () => near(await mpvGet('time-pos'), 3, 1), { timeout: 10000 });
+  const seekedThree = await waitFor(() => seekedSignals().find((s) => near(s.seeked, 3000000, 1000000)), { timeout: 10000 });
   check('mpris: SetPosition', !!atThree && !!seekedThree && near(await get('Position'), 3000000, 1000000),
     `time-pos ${await mpvGet('time-pos')}, Seeked ${seekedSignals().map((s) => s.seeked).join(',')}`);
   await call('Seek', 'int64:5000000');
-  const atEight = await waitFor(async () => near(await mpvGet('time-pos'), 8, 1), { timeout: 5000 });
-  const seekedEight = await waitFor(() => seekedSignals().find((s) => near(s.seeked, 8000000, 1000000)), { timeout: 5000 });
+  const atEight = await waitFor(async () => near(await mpvGet('time-pos'), 8, 1), { timeout: 10000 });
+  const seekedEight = await waitFor(() => seekedSignals().find((s) => near(s.seeked, 8000000, 1000000)), { timeout: 10000 });
   check('mpris: Seek forward', !!atEight && !!seekedEight,
     `time-pos ${await mpvGet('time-pos')}, Seeked ${seekedSignals().map((s) => s.seeked).join(',')}`);
   await call('Seek', 'int64:-60000000');
   check('mpris: Seek before the start clamps to zero',
-    !!await waitFor(async () => (await mpvGet('time-pos')) < 1, { timeout: 5000 }), String(await mpvGet('time-pos')));
-  await waitFor(() => seekedSignals().find((s) => s.seeked < 1000000), { timeout: 3000 });
+    !!await waitFor(async () => (await mpvGet('time-pos')) < 1, { timeout: 10000 }), String(await mpvGet('time-pos')));
+  await waitFor(() => seekedSignals().find((s) => s.seeked < 1000000), { timeout: 10000 });
   const seekedBefore = seekedSignals().length;
   await call('SetPosition', 'objpath:/io/github/shreyasajj/StremioTV/Track/0', 'int64:3000000');
   await call('SetPosition', `objpath:${track}`, 'int64:-1');
@@ -284,8 +290,11 @@ async function playbackChecks(ctx) {
 
   // ---- Play and PlayPause ----
   await call('Play');
-  check('mpris: Play', !!await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 5000 })
+  check('mpris: Play', !!await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 10000 })
     && !!await status('Playing'));
+  // The script needs the clock running from its first sample.
+  const resumedAt = await mpvGet('time-pos');
+  await waitFor(async () => (await mpvGet('time-pos')) > resumedAt + 0.3, { timeout: 15000 });
   const passed = await overlayCheck({});
   const rows = passed.out.split('\n').filter((l) => /^(before|during|after) /.test(l));
   check('mpris: the overlay check passes during playback', passed.code === 0 && rows.length === 4
@@ -300,25 +309,25 @@ async function playbackChecks(ctx) {
 
   // ---- Rate follows libmpv's speed ----
   await page.evaluate(() => window.shell.mpv.set('speed', 2));
-  const fast = await waitFor(async () => (await get('Rate')) === 2, { timeout: 5000 });
-  const rateSignal = await waitFor(() => mon.signals().some((s) => s.props.Rate?.value === 2), { timeout: 5000 });
+  const fast = await waitFor(async () => (await get('Rate')) === 2, { timeout: 10000 });
+  const rateSignal = await waitFor(() => mon.signals().some((s) => s.props.Rate?.value === 2), { timeout: 10000 });
   await page.evaluate(() => window.shell.mpv.set('speed', 1));
   check('mpris: Rate follows the speed', !!fast && !!rateSignal
-    && !!await waitFor(async () => (await get('Rate')) === 1, { timeout: 5000 }));
+    && !!await waitFor(async () => (await get('Rate')) === 1, { timeout: 10000 }));
 
   // ---- Focus loss: the application's own pause, seen from outside ----
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   const blurred = await status('Paused');
   await call('Play');
   check('mpris: losing focus shows as Paused', !!blurred && !!await status('Playing')
-    && !!await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 5000 }));
+    && !!await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 10000 }));
 
   // ---- Stop ----
   await call('Stop');
-  const closed = await waitFor(hidden, { timeout: 5000 });
+  const closed = await waitFor(hidden, { timeout: 10000 });
   const stopped = await status('Stopped');
   check('mpris: Stop', !!closed && !!stopped && Object.keys(await metadata()).length === 0 && (await get('Position')) === 0
-    && !!await waitFor(() => announced('Stopped'), { timeout: 5000 }));
+    && !!await waitFor(() => announced('Stopped'), { timeout: 10000 }));
   mon.stop();
 }
 
