@@ -46,7 +46,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      test-levels: unit,integration
+      test-levels: unit,component,integration
     # One build in $RUNNER_TEMP, shared by the three levels; each level deletes the previous
     # level's counters, so its coverage file holds only what it ran. The workspace is mounted
     # at its own path so the coverage reports name the files as the runner does. Chromium
@@ -56,7 +56,7 @@ jobs:
         docker run --rm --shm-size=2g
         -v "$PWD":"$PWD" -w "$PWD" -v "$RUNNER_TEMP":"$RUNNER_TEMP"
         -e CI_RESULTS_DIR -e CI_COVERAGE_DIR -e RUNNER_TEMP -e SHOTS=1 -e COVERAGE=ON
-        -e STREMIO_TV_BUILD="$RUNNER_TEMP/native-build"
+        -e STREMIO_TV_BUILD="$RUNNER_TEMP/native-build" -e STREMIO_TV_TEST_STRICT=1
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,6 +82,19 @@ jobs:
         with:
           level: unit
           command: eval "$DOCKER_RUN stremio-tv-native-dev sh native/dev/run-tests.sh unit"
+      # The component tests get a network of their own in a public test range (TEST-NET-3,
+      # RFC 5737): the phone setup page must refuse a peer outside the home network, and its
+      # mDNS lookup sends multicast that should reach nothing but the test's own responder.
+      - name: Test network
+        run: docker network create --subnet 203.0.113.0/24 stv-public
+      - name: Native component tests
+        if: ${{ !cancelled() }}
+        uses: shreyasajj/ci/actions/test-level@latest
+        with:
+          level: component
+          command: >-
+            eval "$DOCKER_RUN --network stv-public -e STREMIO_TV_TEST_NETWORK=1
+            stremio-tv-native-dev sh native/dev/run-tests.sh component"
       - name: Build and test on headless Weston
         if: ${{ !cancelled() }}
         uses: shreyasajj/ci/actions/test-level@latest

@@ -210,8 +210,8 @@ QString parseMdnsAnswer(const QByteArray &p, const QHostAddress &sender) {
 }
 } // namespace phonesetup
 
-PhoneSetup::PhoneSetup(QObject *parent, int lifetimeMs)
-    : QObject(parent), server_(new QTcpServer(this)), lifetimeMs_(lifetimeMs) {
+PhoneSetup::PhoneSetup(QObject *parent, int lifetimeMs, const QHostAddress &listen)
+    : QObject(parent), server_(new QTcpServer(this)), lifetimeMs_(lifetimeMs), listen_(listen) {
     expiry_.setSingleShot(true);
     connect(&expiry_, &QTimer::timeout, this, [this] {
         stop();
@@ -227,7 +227,7 @@ QVariantMap PhoneSetup::start(const MqttSettings &current) {
     code_ = oneTimeCode();
     badRequests_ = 0;
     if (!server_->isListening()
-        && !server_->listen(QHostAddress::Any, kPreferredPort) && !server_->listen(QHostAddress::Any, 0)) {
+        && !server_->listen(listen_, kPreferredPort) && !server_->listen(listen_, 0)) {
         return { { "error", QStringLiteral("Could not start the setup page: %1").arg(server_->errorString()) } };
     }
     expiry_.start(lifetimeMs_);
