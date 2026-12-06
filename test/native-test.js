@@ -293,6 +293,7 @@ function recordPeak(source, ms) {
   }
 
   await nativeBridgeChecks();
+  await require('./mpris-checks.js').mprisChecks({ page, key, mpvGet, check, waitFor, appExited: () => appExited });
 
   check('app still running', !appExited);
   page.close();
