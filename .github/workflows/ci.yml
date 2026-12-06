@@ -164,9 +164,14 @@ jobs:
       # GCOVR_EXCL marker with the reason.
       gates: combined=100
 
+  # The release jobs name the results they need. The Flatpak check runs on pull requests
+  # only, and a skipped job anywhere upstream makes the implicit success() false, which
+  # skipped every job after `report` on main.
   version:
     needs: report
-    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    if: >-
+      ${{ !cancelled() && needs.report.result == 'success'
+      && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
     permissions:
       contents: read
     uses: shreyasajj/ci/.github/workflows/next-version.yml@latest
@@ -177,7 +182,7 @@ jobs:
   build:
     name: Flatpak (${{ matrix.arch }})
     needs: version
-    if: needs.version.outputs.release == 'true'
+    if: ${{ !cancelled() && needs.version.outputs.release == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -227,7 +232,7 @@ jobs:
   checksums:
     name: Checksums
     needs: [version, build]
-    if: needs.version.outputs.release == 'true'
+    if: ${{ !cancelled() && needs.version.outputs.release == 'true' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -257,7 +262,9 @@ jobs:
   # file name: stremio-tv-x86_64.flatpak, stremio-tv-aarch64.flatpak, SHA256SUMS.
   publish:
     needs: [version, build, checksums]
-    if: needs.version.outputs.release == 'true'
+    if: >-
+      ${{ !cancelled() && needs.version.outputs.release == 'true'
+      && needs.build.result == 'success' && needs.checksums.result == 'success' }}
     permissions:
       contents: write
     uses: shreyasajj/ci/.github/workflows/publish.yml@latest
