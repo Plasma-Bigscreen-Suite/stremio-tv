@@ -29,6 +29,16 @@ function check(name, cond, info = '') {
   if (!cond) failures++;
 }
 
+// Shared memory in use (Chromium and PulseAudio keep buffers there; a container has 64 MB).
+function shmUsage() {
+  try {
+    const st = fs.statfsSync('/dev/shm');
+    const mb = (blocks) => Math.round(blocks * st.bsize / 1048576);
+    const files = fs.readdirSync('/dev/shm').length;
+    return `/dev/shm: ${mb(st.blocks - st.bfree)} of ${mb(st.blocks)} MB used, ${files} files`;
+  } catch (e) { return `/dev/shm: ${e.message}`; }
+}
+
 async function waitFor(fn, { timeout = 15000, interval = 200 } = {}) {
   const end = Date.now() + timeout;
   for (;;) {
@@ -144,6 +154,7 @@ function recordPeak(source, ms) {
     && !!window.stremioTV?.router && !!document.querySelector('#screens .screen')), { timeout: 45000, interval: 250 }));
 
   // Seed the mock addon + skip first run, then reload into it.
+  console.log('  ' + shmUsage());
   const manifest = await (await fetch(`${mockAddon.BASE}/manifest.json`)).json();
   await page.evaluate(([m, base]) => {
     localStorage.clear();
@@ -164,6 +175,7 @@ function recordPeak(source, ms) {
         resources: performance.getEntriesByType('resource').filter((r) => r.name.startsWith('file:'))
           .map((r) => `${r.name.split('/').pop()} ${Math.round(r.duration)}ms`).join(' '),
       })).catch((err) => `evaluate failed: ${err.message}`);
+      console.log('  ' + shmUsage());
       console.log('browser log:\n  ' + page.log.join('\n  '));
       console.log('after reload:', JSON.stringify(state));
       console.log('--- last app log lines ---\n' + appLog.slice(-60).join('\n'));
@@ -330,6 +342,7 @@ function recordPeak(source, ms) {
   await nativeBridgeChecks();
   await require('./mpris-checks.js').mprisChecks({ page, key, mpvGet, check, waitFor, appExited: () => appExited });
 
+  console.log('  ' + shmUsage());
   check('app still running', !appExited);
   page.close();
   stopping = true;
