@@ -43,6 +43,15 @@ QString code(const QJsonObject &response) {
 }
 }
 
+// Counts StateChanged signals arriving over the bus.
+class Listener : public QObject {
+    Q_OBJECT
+public:
+    int count = 0;
+public slots:
+    void hit() { ++count; }
+};
+
 class TestBridgeControl : public QObject {
     Q_OBJECT
 private slots:
@@ -81,6 +90,13 @@ private slots:
         QTest::newRow("seek missing") << text({{"id", "a"}, {"command", "seek"}}) << "invalid_request";
         QTest::newRow("seek string") << text({{"id", "a"}, {"command", "seek"}, {"position", "10"}}) << "invalid_request";
         QTest::newRow("seek negative") << text({{"id", "a"}, {"command", "seek"}, {"position", -1}}) << "invalid_request";
+        QTest::newRow("browse limit too big") << text({{"id", "a"}, {"command", "browse"}, {"limit", 51}}) << "invalid_request";
+        QTest::newRow("browse limit zero") << text({{"id", "a"}, {"command", "browse"}, {"limit", 0}}) << "invalid_request";
+        QTest::newRow("browse negative offset") << text({{"id", "a"}, {"command", "browse"}, {"offset", -1}}) << "invalid_request";
+        QTest::newRow("browse offset too big") << text({{"id", "a"}, {"command", "browse"}, {"offset", 1000001}}) << "invalid_request";
+        QTest::newRow("browse fraction") << text({{"id", "a"}, {"command", "browse"}, {"offset", 1.5}}) << "invalid_request";
+        QTest::newRow("browse limit text") << text({{"id", "a"}, {"command", "browse"}, {"limit", "5"}}) << "invalid_request";
+        QTest::newRow("browse unknown field") << text({{"id", "a"}, {"command", "browse"}, {"path", "x"}}) << "invalid_request";
     }
     void rejected() {
         QFETCH(QString, payload);
@@ -104,6 +120,7 @@ private slots:
         QCOMPARE(result.value("protocol").toInt(), 1);
         QCOMPARE(result.value("ready").toBool(true), false);
         QCOMPARE(result.value("capabilities").toArray().size(), 4);
+        QCOMPARE(result.value("browse").toBool(), true);
 
         const auto focused = await(send(text({{"id", "f1"}, {"command", "focus"}})));
         QCOMPARE(focused.value("result").toObject().value("focused").toBool(), true);
@@ -236,6 +253,59 @@ private slots:
         QVERIFY(media.contains("updated_at"));
         control.publish({{"state", "paused"}});
         QCOMPARE(control.media().value("state").toString(), QStringLiteral("paused"));
+    }
+
+    // A browse within bounds goes to the renderer like any other command.
+    void browseReachesTheRenderer() {
+        BridgeControl control;
+        control.setReady(true);
+        QSignalSpy requested(&control, &BridgeControl::requested);
+        auto first = send(text({{"id", "w1"}, {"command", "browse"}}));
+        QTRY_COMPARE(requested.count(), 1);
+        control.complete(QStringLiteral("w1"), {{"ok", true}});
+        QCOMPARE(await(first).value("ok").toBool(), true);
+        auto paged = send(text({{"id", "w2"}, {"command", "browse"}, {"offset", 1000000}, {"limit", 50}}));
+        QTRY_COMPARE(requested.count(), 2);
+        const auto request = requested.at(1).at(0).toMap();
+        QCOMPARE(request.value("offset").toInt(), 1000000);
+        QCOMPARE(request.value("limit").toInt(), 50);
+        control.complete(QStringLiteral("w2"), {{"ok", true}});
+        QCOMPARE(await(paged).value("ok").toBool(), true);
+    }
+
+    // StateChanged tells bus listeners to read the state again; ordinary progress is not news.
+    void stateChangesAreAnnounced() {
+        BridgeControl control;
+        Listener listener;
+        QVERIFY(client().connect(QDBusConnection::sessionBus().baseService(), BridgeControl::objectPath(),
+                                 BridgeControl::serviceName(), QStringLiteral("StateChanged"), &listener, SLOT(hit())));
+        QSignalSpy changed(&control, &BridgeControl::StateChanged);
+        control.setReady(true);
+        QCOMPARE(changed.count(), 1);
+        control.setReady(true);
+        QCOMPARE(changed.count(), 1);
+
+        control.publish({{"title", "Film"}, {"state", "paused"}, {"position", 10}});
+        QCOMPARE(changed.count(), 2);
+        // Paused at the same place: nothing new.
+        control.publish({{"title", "Film"}, {"state", "paused"}, {"position", 10.5}});
+        QCOMPARE(changed.count(), 2);
+        // A seek is news.
+        control.publish({{"title", "Film"}, {"state", "paused"}, {"position", 60}});
+        QCOMPARE(changed.count(), 3);
+        // Playing on from there, as fast as time passes: not news.
+        control.publish({{"title", "Film"}, {"state", "playing"}, {"position", 60}});
+        QCOMPARE(changed.count(), 4);
+        QTest::qWait(1000);
+        control.publish({{"title", "Film"}, {"state", "playing"}, {"position", 61}});
+        QCOMPARE(changed.count(), 4);
+        // Another title is news.
+        control.publish({{"title", "Other"}, {"state", "playing"}, {"position", 61}});
+        QCOMPARE(changed.count(), 5);
+
+        control.setReady(false);
+        QCOMPARE(changed.count(), 6);
+        QTRY_COMPARE(listener.count, 6);
     }
 
     void oldAnswersAreForgotten() {
