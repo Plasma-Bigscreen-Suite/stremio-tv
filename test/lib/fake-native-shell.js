@@ -1,7 +1,8 @@
 // Browser stand-in for the native Qt shell's `window.shell.mpv` bridge, so
 // the libmpv code path (MpvVideo, transparent page, track menus) can be
 // driven in plain headless Chromium. Install with page.addInitScript().
-// Simulates mpv loading a file, emitting time-pos while unpaused, and EOF,
+// Simulates mpv loading a file, emitting time-pos while unpaused, and the end
+// of a file (window.__fakeMpv.end),
 // and `shell.homeAssistant` (window.__fakeHA records what the UI configures
 // and publishes; .command(c) and .phone(event) play Home Assistant's and the
 // phone's part).
@@ -56,6 +57,8 @@ module.exports = function installFakeNativeShell() {
     set: (name, value) => {
       log.push(['set', name, value]);
       if (name === 'pause') { state.pause = !!value; emit(subs.prop, 'pause', state.pause); }
+      // mpv answers a speed change with the property it now has.
+      if (name === 'speed') emit(subs.prop, 'speed', Number(value));
     },
     get: (name) => Promise.resolve(name === 'time-pos' ? state.time
       // Our Flatpak's patched mpv has the pause-burst option.
@@ -64,7 +67,14 @@ module.exports = function installFakeNativeShell() {
     // A software-decoded 4K HEVC stream over a connection slower than its
     // bitrate, mid-stall: the stats panel should blame both.
     // Only while state.slow; otherwise a healthy stream.
-    getMany: (names) => Promise.resolve(Object.fromEntries(Object.entries(!state.slow ? {
+    // state.failGetMany = 'name': the next call asking for that property fails, like a call
+    // to a player that went away.
+    getMany: (names) => {
+      if (state.failGetMany && names.includes(state.failGetMany)) {
+        state.failGetMany = null;
+        return Promise.reject(new Error('mpv is gone'));
+      }
+      return Promise.resolve(Object.fromEntries(Object.entries(!state.slow ? {
       'stream-open-filename': state.file, duration: state.duration, 'time-pos': state.time,
       'video-bitrate': 8e6, 'audio-bitrate': 640e3, 'paused-for-cache': false,
       'demuxer-cache-state': { 'cache-duration': 60, 'raw-input-rate': 0, idle: true },
@@ -77,13 +87,24 @@ module.exports = function installFakeNativeShell() {
       'demuxer-cache-state': { 'cache-duration': 0.4, 'raw-input-rate': 2.5e6, 'fw-bytes': 2e6 },
       duration: state.duration, 'time-pos': state.time, 'file-size': 40.64e6 / 8 * state.duration,
       'demuxer-max-bytes': 300 * 1048576,
-    }).filter(([k]) => names.includes(k)))),
+    }).filter(([k]) => names.includes(k))));
+    },
     onProperty: on(subs.prop),
     onFileLoaded: on(subs.loaded),
     onEndFile: on(subs.end),
   };
 
-  window.__fakeMpv = { state, log, emit: (name, value) => emit(subs.prop, name, value) };
+  window.__fakeMpv = {
+    state, log,
+    emit: (name, value) => emit(subs.prop, name, value),
+    // The file ends the way mpv reports it: eof, error (with mpv's message), stop ...
+    end: (reason, error = '') => {
+      clearInterval(state.timer);
+      clearTimeout(state.loadTimer);
+      state.file = '';
+      emit(subs.end, reason, error);
+    },
+  };
 
   // Fake broker: "broker.test" and "10.0.0.2" accept password "secret".
   const haSubs = { status: new Set(), command: new Set(), setup: new Set() };
@@ -96,6 +117,9 @@ module.exports = function installFakeNativeShell() {
     status: { state: 'off', error: '' },
     command: (c) => emit(haSubs.command, c),
     phone: (event) => emit(haSubs.setup, event),
+    // A status change from the link, and how many listeners the UI has on it.
+    statusEvent: (st) => { fakeHA.status = st; emit(haSubs.status, st); },
+    statusListeners: () => haSubs.status.size,
   });
   const homeAssistant = {
     configure: (s) => {
