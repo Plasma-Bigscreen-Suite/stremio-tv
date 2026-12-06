@@ -402,20 +402,73 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   console.log('  ' + shmUsage());
   await check('app still running', !appExited);
   await check('no uncaught page errors', pageErrors.length === 0, pageErrors.join(' | '));
+
+  // ---- The user's way out: Back on Home, then Exit ----
+  // A clean exit runs every destructor (the video renderer's included) and tells Home
+  // Assistant the app went offline before the connection closes.
+  await page.evaluate(() => window.stremioTV.router.show('home'));
+  await page.waitForTimeout(500);
+  await key('Escape');
+  await page.waitForSelector('.modal .list-item');
+  await check('Back on Home asks before exiting', (await page.text('.modal')).includes('Exit Stremio TV?'));
   await keepCoverage();
-  page.close();
   stopping = true;
-  app.kill('SIGTERM');
-  const exited = await waitFor(() => appExited, { timeout: 8000 });
-  await check('app exits on SIGTERM', !!exited);
+  const exitCode = new Promise((resolve) => app.on('exit', (code, signal) => resolve(code ?? signal)));
+  await page.evaluate(() => [...document.querySelectorAll('.modal .list-item')].find((e) => /Exit/.test(e.textContent)).click())
+    .catch(() => {});
+  page.close();
+  const code = await Promise.race([exitCode, new Promise((resolve) => setTimeout(() => resolve('still running'), 15000))]);
+  await check('Exit quits the app with status 0', code === 0, String(code));
   if (broker) {
-    // Killed without a clean disconnect: the broker publishes the last will.
+    await check('HA: a clean exit marks the app offline',
+      (await ha.retained('stremio_tv/living_room/availability')) === 'offline',
+      String(await ha.retained('stremio_tv/living_room/availability')));
+    await killedLaunchChecks();
+  }
+  return;
+
+  // A second launch, on X11 this time, with the settings the first one stored: it plays
+  // through libmpv, reconnects to Home Assistant, and is then killed. Without a clean
+  // disconnect the broker publishes the app's last will.
+  async function killedLaunchChecks() {
+    const display = ':99';
+    const xvfb = spawn('Xvfb', [display, '-screen', '0', '1280x720x24', '-nolisten', 'tcp'], { stdio: 'ignore' });
+    cleanup(() => xvfb.kill());
+    const xReady = await waitFor(() => fs.existsSync('/tmp/.X11-unix/X99'), { timeout: 10000 });
+    await check('X11: Xvfb started', !!xReady);
+    const env = { ...process.env, STREMIO_TV_TEST: '1', QT_QPA_PLATFORM: 'xcb', DISPLAY: display,
+      QTWEBENGINE_REMOTE_DEBUGGING: `127.0.0.1:${CDP_PORT + 1}`,
+      QTWEBENGINE_CHROMIUM_FLAGS: `${process.env.QTWEBENGINE_CHROMIUM_FLAGS || ''} --disable-dev-shm-usage`.trim() };
+    delete env.WAYLAND_DISPLAY;
+    const second = spawn(BIN, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const log = [];
+    const onLine = (d) => { for (const line of String(d).split('\n')) if (line.trim()) log.push(line); };
+    second.stdout.on('data', onLine);
+    second.stderr.on('data', onLine);
+    let ended = null;
+    second.on('exit', (code, signal) => { ended = signal || code; });
+    cleanup(() => { if (ended === null) second.kill('SIGKILL'); });
+    const x11 = await waitFor(() => CdpPage.connect(CDP_PORT + 1, 'index.html').catch(() => null), { timeout: 30000, interval: 500 });
+    await check('X11: the app starts', !!x11 && ended === null, log.slice(-20).join(' | '));
+    if (!x11) return;
+    cleanup(() => x11.close());
+    await x11.waitForFunction(() => window.shell?.mpv && window.stremioTV?.router, undefined, { timeout: 15000 });
+    await x11.evaluate((u) => window.shell.mpv.command('loadfile', u, 'replace'), `${mockAddon.BASE}/sample.webm`);
+    const played = await waitFor(async () => (await x11.evaluate(() => window.shell.mpv.get('time-pos'))) > 1, { timeout: 20000 });
+    await check('X11: plays through libmpv', !!played, log.filter((l) => /GL:|mpv/.test(l)).slice(-5).join(' | '));
+    const online = await waitFor(async () => (await ha.retained('stremio_tv/living_room/availability')) === 'online',
+      { timeout: 15000, interval: 300 });
+    await check('HA: reconnects from the stored settings', !!online);
+    await x11.evaluate(() => window.shell.mpv.command('stop'));
+    x11.close();
+    second.kill('SIGTERM');
+    const died = await waitFor(() => ended !== null, { timeout: 8000 });
+    await check('X11: the app dies of SIGTERM', !!died && ended === 'SIGTERM', String(ended));
     const offline = await waitFor(async () => (await ha.retained('stremio_tv/living_room/availability')) === 'offline',
       { timeout: 8000, interval: 300 });
     await check('HA: last will marks the app offline when killed', !!offline,
       String(await ha.retained('stremio_tv/living_room/availability')));
   }
-  return;
 
   async function nativeBridgeChecks() {
     const execute = (req) => new Promise((resolve, reject) => {
