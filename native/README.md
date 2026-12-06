@@ -52,7 +52,7 @@ flatpak run io.github.shreyasajj.StremioTV
 ```
 
 CI (`.github/workflows/ci.yml`) builds the x86_64 bundle for every pull
-request. Every push to `main` that passes the tests is released as the next
+request (the `package` check). Every push to `main` that passes the tests is released as the next
 `vX.Y.Z` with the x86_64 and aarch64 bundles and `SHA256SUMS` attached.
 
 ## Tests
