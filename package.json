@@ -1,6 +1,7 @@
 {
   "name": "stremio-tv",
-  "version": "0.1.0",
+  "version": "0.0.0",
+  "private": true,
   "description": "A TV-first Stremio client for KDE Plasma Bigscreen \u2014 full addon support, remote-friendly navigation, native Qt + libmpv player.",
   "license": "MIT",
   "scripts": {

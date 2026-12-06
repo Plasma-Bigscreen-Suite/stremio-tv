@@ -57,16 +57,28 @@ request. Every push to `main` that passes the tests is released as the next
 
 ## Tests
 
-`test/integration/native.test.js` launches the real binary, attaches over Chromium's remote
-debugging protocol, and drives it with remote keys against the mock addon. It
-checks playback through mpv's own properties: playing, pause, seek, the addon
-subtitle loaded, resume, and that the page goes transparent. With `SHOTS=1` it saves
-composited window grabs, video included.
+Three levels, each run by `native/dev/run-tests.sh <level>` inside the dev container:
+
+- `unit`: `native/tests/tst_pure.cpp`, the shell's pure functions (LAN address choice, mDNS
+  parsing, MQTT settings, mpv node conversion).
+- `component`: the other `native/tests/tst_*.cpp` programs, one class each against fake
+  peers: the D-Bus endpoint on a private bus, the phone setup page over 127.0.0.1, the Home
+  Assistant link against a real Mosquitto and a fake broker, the shell bridge with a fake
+  screensaver, and libmpv with `vo=null`.
+- `integration` (default): `test/integration/native.test.js` launches the real binary on
+  headless Weston, attaches over Chromium's remote debugging protocol, and drives it with
+  remote keys against the mock addon. It checks playback through mpv's own properties:
+  playing, pause, seek, the addon subtitle loaded, resume, and that the page goes
+  transparent. With `SHOTS=1` it saves composited window grabs, video included.
+
+The Qt Test programs are built with `-DSTREMIO_TV_TESTS=ON` (never in the Flatpak). Tests that
+need a network of their own (a public-range address, multicast) skip outside CI;
+`STREMIO_TV_TEST_STRICT=1` turns those skips into failures.
 
 ```bash
 # anywhere with Docker: headless Weston + software GL
 docker build -t stremio-tv-native-dev native/dev
-docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh
+docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh [unit|component]
 # or on the box itself, after building
 NATIVE_BIN=native/build/stremio-tv-native npm run test:integration
 ```

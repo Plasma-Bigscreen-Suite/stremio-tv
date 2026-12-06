@@ -240,20 +240,37 @@ npm run test:addons       # live addon-protocol smoke test against Cinemeta (nee
 
 Each level runs `node --test` under c8 and writes JUnit XML to `test-results/<level>` and
 line coverage to `coverage/<level>`. The component tests need a Chromium binary
-(`CHROMIUM_PATH`). The integration level is the end-to-end test of the real app (Qt, libmpv,
-Wayland, PulseAudio, and the Home Assistant link against a real Mosquitto broker) and runs in
-Docker; `-e COVERAGE=ON` also measures the C++:
+(`CHROMIUM_PATH`). The native shell has the same three levels, run in Docker by
+`native/dev/run-tests.sh <level>`: `unit` is `native/tests/tst_pure` (the shell's pure
+functions), `component` is every other Qt Test program in `native/tests` (one class each
+against a private D-Bus, local sockets, a real or fake MQTT broker, libmpv without a window),
+and `integration` (the default) is the end-to-end test of the real app (Qt, libmpv, Wayland,
+PulseAudio, and the Home Assistant link against a real Mosquitto broker). `-e COVERAGE=ON` also
+measures the C++:
 
 ```bash
 docker build -t stremio-tv-native-dev native/dev
+docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh unit
+docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh component
 docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh
 ```
 
 CI (`.github/workflows/ci.yml`, built on [shreyasajj/ci](https://github.com/shreyasajj/ci))
 runs all three levels and reports their combined line coverage of `ui/js`, `native/bridge.js`
-and the C++ in `native/`. Every push to `main` that passes is released as the next `vX.Y.Z`
-(from the conventional commit messages since the last tag) with both Flatpak bundles and
-`SHA256SUMS` attached; the version is stamped into the bundle and never committed.
+and the C++ in `native/`. Not measured: `native/qml/Main.qml` (no coverage tool reads QML),
+`native/third_party` and the tests themselves. The coverage build compiles the shell's own
+C++ with `-fno-exceptions` (it throws nothing), so gcov does not count exception clean-up as
+lines.
+
+### Releases
+
+Every push to `main` that passes CI is released as the next `vX.Y.Z`, with the version worked
+out from the conventional commit messages since the last tag (`feat:` raises the minor, a
+breaking change (`feat!:`) the major, anything else the patch). The release carries
+`stremio-tv-x86_64.flatpak`, `stremio-tv-aarch64.flatpak` and `SHA256SUMS`; the version is
+stamped into the bundle at build time (`native/packaging/stamp-version.sh`) and never
+committed, so `package.json` stays at `0.0.0`. If a release build fails, nothing is published:
+open the failed run and use "Re-run failed jobs".
 
 Project layout: `native/` is the Qt shell; `ui/` holds `js/nav.js` (spatial navigation),
 `js/addons.js` (addon protocol client), `js/player.js` (player + overlay),
