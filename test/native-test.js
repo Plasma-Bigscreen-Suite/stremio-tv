@@ -154,6 +154,7 @@ function recordPeak(source, ms) {
         stremioTV: !!window.stremioTV, screens: document.querySelectorAll('.screen').length,
       })).catch((err) => `evaluate failed: ${err.message}`);
       console.log('after reload:', JSON.stringify(state));
+      console.log('--- last app log lines ---\n' + appLog.slice(-60).join('\n'));
       throw e;
     });
   await page.waitForSelector('.meta-card', { timeout: 15000 });
