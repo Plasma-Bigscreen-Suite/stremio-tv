@@ -92,9 +92,10 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   const probe = await startEmbedProbe();
   cleanup(() => probe.close());
 
-  // Chromium switches on the command line (Qt WebEngine passes them on): the trailer host
-  // resolves to the local probe, whose certificate is self-signed.
-  const app = spawn(BIN, [`--host-resolver-rules=MAP ${EMBED_HOST} 127.0.0.1`, '--ignore-certificate-errors'], {
+  // Chromium switches on the command line (Qt WebEngine passes on what follows
+  // --webEngineArgs): the trailer host resolves to the local probe, whose certificate is
+  // self-signed.
+  const app = spawn(BIN, ['--webEngineArgs', `--host-resolver-rules=MAP ${EMBED_HOST} 127.0.0.1`, '--ignore-certificate-errors'], {
     env: {
       ...process.env,
       STREMIO_TV_TEST: '1',
