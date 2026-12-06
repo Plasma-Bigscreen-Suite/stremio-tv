@@ -6,7 +6,8 @@
 set -eu
 version="${1:-}"
 date="${2:-$(date -u +%F)}"
-if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+# expr matches the whole string: a second line cannot slip through as it can with grep.
+if ! expr "X$version" : 'X[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' > /dev/null; then
     echo "usage: $0 MAJOR.MINOR.PATCH [YYYY-MM-DD]" >&2
     exit 2
 fi
