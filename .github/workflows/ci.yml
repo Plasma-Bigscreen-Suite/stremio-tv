@@ -39,14 +39,24 @@ jobs:
       unit: node test/run-level.js unit
       component: node test/run-level.js component
 
-  integration:
-    name: Integration (native shell on Wayland)
+  native:
+    name: Native shell (unit, component, integration)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
     outputs:
-      test-levels: integration
+      test-levels: unit,integration
+    # One build in $RUNNER_TEMP, shared by the three levels; each level deletes the previous
+    # level's counters, so its coverage file holds only what it ran. The workspace is mounted
+    # at its own path so the coverage reports name the files as the runner does. Chromium
+    # needs more shared memory than Docker's 64 MB default.
+    env:
+      DOCKER_RUN: >-
+        docker run --rm --shm-size=2g
+        -v "$PWD":"$PWD" -w "$PWD" -v "$RUNNER_TEMP":"$RUNNER_TEMP"
+        -e CI_RESULTS_DIR -e CI_COVERAGE_DIR -e RUNNER_TEMP -e SHOTS=1 -e COVERAGE=ON
+        -e STREMIO_TV_BUILD="$RUNNER_TEMP/native-build"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,17 +77,17 @@ jobs:
           load: true
           cache-from: type=gha,scope=native-dev
           cache-to: type=gha,scope=native-dev,mode=max
-      # The workspace is mounted at its own path so the coverage reports name the files as
-      # the runner does. Chromium needs more shared memory than Docker's 64 MB default.
+      - name: Native unit tests
+        uses: shreyasajj/ci/actions/test-level@latest
+        with:
+          level: unit
+          command: eval "$DOCKER_RUN stremio-tv-native-dev sh native/dev/run-tests.sh unit"
       - name: Build and test on headless Weston
+        if: ${{ !cancelled() }}
         uses: shreyasajj/ci/actions/test-level@latest
         with:
           level: integration
-          command: >-
-            docker run --rm --shm-size=2g
-            -v "$PWD":"$PWD" -w "$PWD" -v "$RUNNER_TEMP":"$RUNNER_TEMP"
-            -e CI_RESULTS_DIR -e CI_COVERAGE_DIR -e RUNNER_TEMP -e SHOTS=1 -e COVERAGE=ON
-            stremio-tv-native-dev sh native/dev/run-tests.sh
+          command: eval "$DOCKER_RUN stremio-tv-native-dev sh native/dev/run-tests.sh integration"
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -120,7 +130,7 @@ jobs:
           upload-artifact: false
 
   report:
-    needs: [ci, integration, flatpak-check]
+    needs: [ci, native, flatpak-check]
     if: always()
     permissions:
       contents: read
