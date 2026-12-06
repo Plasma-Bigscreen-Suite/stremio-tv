@@ -53,6 +53,15 @@ if [ "$level" = component ]; then
     network="--network stv-public -e STREMIO_TV_TEST_NETWORK=1"
 fi
 
+# The integration level starts the app the way a first start does, and a first start installs
+# the default addons (OFFICIAL_ADDONS in ui/js/addons.js) from strem.io. Here their hosts resolve
+# to the container itself, so that download fails at once on every run instead of depending on
+# whether a server outside the machine answers within the app's timeout. The tests use their mock
+# addon.
+if [ "$level" = integration ]; then
+    network="--add-host v3-cinemeta.strem.io:127.0.0.1 --add-host opensubtitles-v3.strem.io:127.0.0.1"
+fi
+
 # The workspace is mounted at its own path so the coverage reports name the files as the
 # runner does. Chromium needs more shared memory than Docker's 64 MB default.
 mkdir -p "$CI_RESULTS_DIR/native" "$CI_COVERAGE_DIR/native"
