@@ -41,8 +41,10 @@ resume policy remains in effect.
 
 Player commands use the same handler as the remote/MQTT controls. Without an active
 player they return `not_playing`. The state reports title, episode label, poster,
-content/video ID, position, duration, playback state and UTC observation time.
-The added identifiers are not passed to the legacy MQTT publisher.
+content/video ID, season and episode number where the addon gives them, position, duration,
+playback state and UTC observation time.
+The added identifiers are not passed to the legacy MQTT publisher. The same state feeds the
+MPRIS player; see [mpris.md](mpris.md).
 
 Mutating calls wait for a renderer acknowledgement, with a bounded timeout and
 cancellation signal. A cancelled slow metadata lookup cannot later stop playback

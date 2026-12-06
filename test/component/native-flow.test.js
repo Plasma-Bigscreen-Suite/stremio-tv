@@ -1,5 +1,5 @@
 // Regression test for "video plays behind the stream dialogs" (native libmpv
-// path, simulated in headless Chromium with test/fake-native-shell.js):
+// path, simulated in headless Chromium with test/lib/fake-native-shell.js):
 //   - slow stream addon (like AIOStreams) + impatient double OK press
 //   - nothing may stay drawn over the video once playback starts
 //   - inline spinner must spin in place

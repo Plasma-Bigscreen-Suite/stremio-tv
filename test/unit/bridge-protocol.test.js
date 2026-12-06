@@ -47,6 +47,22 @@ test('playback requests use existing handler and fail if no player', async()=>{
   d.runPlayerCommand=()=>false;
   await assert.rejects(executeRequest({id:'two',command:'pause'},d),{code:'not_playing'});
 });
+test('episode numbers are structured only when the addon gives whole numbers', async () => {
+  const {episodeFields} = await protocol;
+  const meta = {videos: [
+    {id: 'a:2:3', season: 2, episode: 3}, {id: 'a:1:7', season: 1, number: 7},
+    {id: 'a:0:1', season: 0, episode: 1}, {id: 'a:s', season: '2', episode: '3'},
+    {id: 'a:half', season: 1, episode: 1.5}, {id: 'a:neg', season: -1, episode: 2},
+    {id: 'a:none', title: 'Special'}, {id: 'a:big', season: 1, episode: 100001},
+  ]};
+  assert.deepEqual(episodeFields(meta, 'a:2:3'), {season: 2, episode_number: 3});
+  assert.deepEqual(episodeFields(meta, 'a:1:7'), {season: 1, episode_number: 7});
+  assert.deepEqual(episodeFields(meta, 'a:0:1'), {season: 0, episode_number: 1});
+  for (const id of ['a:s', 'a:half', 'a:neg', 'a:none', 'a:big', 'missing', null])
+    assert.deepEqual(episodeFields(meta, id), {});
+  assert.deepEqual(episodeFields({name: 'Film'}, null), {});
+  assert.deepEqual(episodeFields(undefined, 'a:2:3'), {});
+});
 
 test('a cancelled slow lookup cannot navigate or stop the existing player', async () => {
   const {executeRequest}=await protocol;const d=deps();

@@ -18,6 +18,7 @@ import { iconSvg } from './icons.js';
 import { createStatsPanel } from './stats.js';
 import { estimateCatchUp, hopeless, RateMeter, streamBitrate, fmt } from './catchup.js';
 import { publishState, setCommandHandler, IDLE_STATE } from './homeassistant.js';
+import { episodeFields } from './bridge-protocol.js';
 
 const SEEK_COMMIT_MS = 650;
 const AUTOHIDE_MS = 5000;
@@ -165,7 +166,7 @@ export function openPlayer(ctx) {
 
   // Home Assistant: what is playing, on every change and every 15 s while
   // playing (HA formats the position; updated_at lets it extrapolate).
-  const reportToHa = () => { if (session === s) publishState(haState(s), {content_id: ctx.meta?.id || null, video_id: ctx.videoId || null}); };
+  const reportToHa = () => { if (session === s) publishState(haState(s), {content_id: ctx.meta?.id || null, video_id: ctx.videoId || null, ...episodeFields(ctx.meta, ctx.videoId)}); };
   ['loadedmetadata', 'play', 'playing', 'pause', 'seeked'].forEach((type) => video.addEventListener(type, reportToHa));
   s.haTimer = setInterval(() => { if (!video.paused) reportToHa(); }, HA_INTERVAL_MS);
   s.reportToHa = reportToHa;

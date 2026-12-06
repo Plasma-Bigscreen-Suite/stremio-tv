@@ -68,6 +68,7 @@ remote: arrow keys, OK, and Back are all you need.
   the keyboard's Paste key — handy for long AIOStreams URLs.
 - **Series support** — season picker, episode list, auto "next episode" (binge groups auto-pick the same source).
 - **Home Assistant** — optional: shows what is playing in Home Assistant and lets it pause, play or stop (see below).
+- **Shows up as a media player** — desktop tools that speak MPRIS (the Plasma media controls, `playerctl`, Plasma Ambient) see what is playing and can pause, resume, seek and stop it.
 
 ## Install
 

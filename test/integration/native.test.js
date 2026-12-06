@@ -25,6 +25,16 @@ const BIN = process.env.NATIVE_BIN || path.join(__dirname, '..', '..', 'native',
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
 const SHOT_DIR = process.env.SHOT_DIR || path.join(__dirname, '..', 'shots');
 
+// Shared memory in use (Chromium and PulseAudio keep buffers there; a container has 64 MB).
+function shmUsage() {
+  try {
+    const st = fs.statfsSync('/dev/shm');
+    const mb = (blocks) => Math.round(blocks * st.bsize / 1048576);
+    const files = fs.readdirSync('/dev/shm').length;
+    return `/dev/shm: ${mb(st.blocks - st.bfree)} of ${mb(st.blocks)} MB used, ${files} files`;
+  } catch (e) { return `/dev/shm: ${e.message}`; }
+}
+
 async function waitFor(fn, { timeout = 15000, interval = 200 } = {}) {
   const end = Date.now() + timeout;
   for (;;) {
@@ -62,6 +72,11 @@ flow('native shell end to end', async ({ check, cleanup }) => {
       ...process.env,
       STREMIO_TV_TEST: '1',
       QTWEBENGINE_REMOTE_DEBUGGING: `127.0.0.1:${CDP_PORT}`,
+      // A container's /dev/shm is 64 MB. Chromium keeps its shared memory there (compositor
+      // frames, and a 2 MB pipe per file:// load), and a page reload ran it out: module loads
+      // then failed with net::ERR_FAILED, or the web process was killed. The flag moves that
+      // memory to /tmp; outside a container it changes nothing that matters.
+      QTWEBENGINE_CHROMIUM_FLAGS: `${process.env.QTWEBENGINE_CHROMIUM_FLAGS || ''} --disable-dev-shm-usage`.trim(),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -70,7 +85,7 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     for (const line of String(d).split('\n')) {
       if (!line.trim()) continue;
       appLog.push(line);
-      if (process.env.VERBOSE || /\[mpv\]|GL:|error|Error|FAIL|terminated/.test(line)) console.log('  app:', line);
+      if (process.env.VERBOSE || /\[mpv\]|GL:|error|Error|ERROR|FATAL|FAIL|terminated/.test(line)) console.log('  app:', line);
     }
   };
   app.stdout.on('data', onOutput);
@@ -141,7 +156,14 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   await check('native bridge exposes window.shell', true);
   await check('embedded mpv is available', await page.evaluate(() => !!window.shell.mpv));
 
+  // Let the first start finish before reloading: it installs the default addons over the
+  // network (up to 15 s each) and then renders Home. Reloading in the middle aborts that, and
+  // the old page could still write its addons over the ones seeded below.
+  await check('first start finishes', !!await waitFor(() => page.evaluate(() => localStorage.getItem('stv.firstRunDone') === '1'
+    && !!window.stremioTV?.router && !!document.querySelector('#screens .screen')), { timeout: 45000, interval: 250 }));
+
   // Seed the mock addon + skip first run, then reload into it.
+  console.log('  ' + shmUsage());
   const manifest = await (await fetch(`${mockAddon.BASE}/manifest.json`)).json();
   await page.evaluate(([m, base]) => {
     localStorage.clear();
@@ -151,7 +173,24 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   }, [manifest, mockAddon.BASE]);
   await keepCoverage();
   await page.reload();
-  await page.waitForFunction(() => !window.__beforeMockReload && !!window.shell?.bridge && !!window.stremioTV?.router);
+  await page.waitForFunction(() => !window.__beforeMockReload && !!window.shell?.bridge && !!window.stremioTV?.router)
+    .catch(async (e) => {
+      // Say what the reloaded page is missing before giving up.
+      const state = await page.evaluate(() => ({
+        beforeReload: !!window.__beforeMockReload, readyState: document.readyState, url: location.href,
+        qt: typeof qt, transport: typeof qt !== 'undefined' && !!window.qt.webChannelTransport,
+        shellReady: !!window.shellReady, shell: !!window.shell, bridge: !!window.shell?.bridge,
+        stremioTV: !!window.stremioTV, screens: document.querySelectorAll('.screen').length,
+        navigation: performance.getEntriesByType('navigation').map((n) => `${n.type} ${Math.round(n.duration)}ms`),
+        resources: performance.getEntriesByType('resource').filter((r) => r.name.startsWith('file:'))
+          .map((r) => `${r.name.split('/').pop()} ${Math.round(r.duration)}ms`).join(' '),
+      })).catch((err) => `evaluate failed: ${err.message}`);
+      console.log('  ' + shmUsage());
+      console.log('browser log:\n  ' + page.log.join('\n  '));
+      console.log('after reload:', JSON.stringify(state));
+      console.log('--- last app log lines ---\n' + appLog.slice(-60).join('\n'));
+      throw e;
+    });
   await page.waitForSelector('.meta-card', { timeout: 15000 });
   await page.waitForTimeout(500);
   await check('home renders the mock catalog', await page.count('h2.row-title') >= 2);
@@ -313,7 +352,9 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   }
 
   await nativeBridgeChecks();
+  await require('../lib/mpris-checks.js').mprisChecks({ page, key, mpvGet, check, waitFor, appExited: () => appExited });
 
+  console.log('  ' + shmUsage());
   await check('app still running', !appExited);
   await check('no uncaught page errors', pageErrors.length === 0, pageErrors.join(' | '));
   await keepCoverage();

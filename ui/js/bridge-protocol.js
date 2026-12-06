@@ -67,3 +67,12 @@ export async function executeRequest(raw, deps) {
   }
   return {type, id, video_id: episode?.id || null, delivery};
 }
+
+// Season and episode numbers of the video playing, for the native bridge state (MPRIS reads
+// them). Only whole numbers from 0 to 100000; anything else leaves both out.
+export function episodeFields(meta, videoId) {
+  const video = videoId ? meta?.videos?.find(v => v.id === videoId) : null;
+  const season = video?.season, episode = video?.episode ?? video?.number;
+  const whole = n => Number.isInteger(n) && n >= 0 && n <= 100000;
+  return whole(season) && whole(episode) ? {season, episode_number: episode} : {};
+}

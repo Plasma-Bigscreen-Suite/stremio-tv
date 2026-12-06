@@ -23,6 +23,7 @@ class CdpPage {
     await page._opened;
     await page.send('Runtime.enable');
     await page.send('Page.enable');
+    await page.send('Log.enable');
     return page;
   }
 
@@ -31,6 +32,7 @@ class CdpPage {
     this.seq = 0;
     this.pending = new Map();
     this.errorHandlers = [];
+    this.log = [];
     this._opened = new Promise((resolve, reject) => {
       ws.onopen = resolve;
       ws.onerror = (e) => reject(new Error(e.message || 'websocket error'));
@@ -42,6 +44,11 @@ class CdpPage {
         this.pending.delete(msg.id);
         if (msg.error) reject(new Error(`${msg.error.message} ${msg.error.data || ''}`));
         else resolve(msg.result);
+      } else if (msg.method === 'Log.entryAdded') {
+        // Browser-side messages (failed loads, interventions): kept for failure reports.
+        const e = msg.params.entry;
+        this.log.push(`${e.level} ${e.source}: ${e.text} ${e.url || ''}`);
+        if (this.log.length > 100) this.log.shift();
       } else if (msg.method === 'Runtime.exceptionThrown') {
         const d = msg.params.exceptionDetails;
         const text = d.exception?.description || d.text;
