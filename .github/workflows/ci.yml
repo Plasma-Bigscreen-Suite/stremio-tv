@@ -2,9 +2,12 @@
 # released as vX.Y.Z with stremio-tv-x86_64.flatpak, stremio-tv-aarch64.flatpak and SHA256SUMS
 # attached.
 #
-# Three test levels feed one report: unit (pure modules in Node), component (the web UI in
-# headless Chrome against a mock addon and a fake native shell) and integration (the real
-# Qt + WebEngine + libmpv binary on a headless Wayland compositor, in the dev container).
+# Three test levels feed one report, each running the web UI's and the native shell's tests:
+# unit (pure modules in Node; the shell's pure functions), component (the web UI in headless
+# Chrome against a mock addon and a fake native shell; each C++ class against fake peers) and
+# integration (the real Qt + WebEngine + libmpv binary on a headless Wayland compositor). The
+# native tests run in the dev container (native/dev). `package` builds the Flatpak once on
+# pull requests.
 # Coverage is measured over ui/js, native/bridge.js and the C++ in native/ (not Main.qml, which
 # no tool measures, nor native/third_party). The required check is `report / CI passed`.
 name: CI
@@ -34,86 +37,19 @@ jobs:
         CHROMIUM_PATH=/usr/bin/google-chrome
       lint: |
         eslint: npm run lint
-      # test/run-level.js runs node --test under c8: JUnit XML into $CI_RESULTS_DIR, Cobertura
-      # into $CI_COVERAGE_DIR, every file of ui/js and native/bridge.js counted.
-      unit: node test/run-level.js unit
-      component: node test/run-level.js component
-
-  native:
-    name: Native shell (unit, component, integration)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    outputs:
-      test-levels: unit,component,integration
-    # One build in $RUNNER_TEMP, shared by the three levels; each level deletes the previous
-    # level's counters, so its coverage file holds only what it ran. The workspace is mounted
-    # at its own path so the coverage reports name the files as the runner does. Chromium
-    # needs more shared memory than Docker's 64 MB default.
-    env:
-      DOCKER_RUN: >-
-        docker run --rm --shm-size=2g
-        -v "$PWD":"$PWD" -w "$PWD" -v "$RUNNER_TEMP":"$RUNNER_TEMP"
-        -e CI_RESULTS_DIR -e CI_COVERAGE_DIR -e RUNNER_TEMP -e SHOTS=1 -e COVERAGE=ON
-        -e STREMIO_TV_BUILD="$RUNNER_TEMP/native-build" -e STREMIO_TV_TEST_STRICT=1
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Node.js
-        uses: shreyasajj/ci/actions/node-setup@latest
-        with:
-          install: npm ci --ignore-scripts
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Dev image
-        # Cached between runs: the Debian packages are only fetched when the Dockerfile changes.
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: native/dev
-          tags: stremio-tv-native-dev
-          load: true
-          cache-from: type=gha,scope=native-dev
-          cache-to: type=gha,scope=native-dev,mode=max
-      - name: Native unit tests
-        uses: shreyasajj/ci/actions/test-level@latest
-        with:
-          level: unit
-          command: eval "$DOCKER_RUN stremio-tv-native-dev sh native/dev/run-tests.sh unit"
-      # The component tests get a network of their own in a public test range (TEST-NET-3,
-      # RFC 5737): the phone setup page must refuse a peer outside the home network, and its
-      # mDNS lookup sends multicast that should reach nothing but the test's own responder.
-      - name: Test network
-        run: docker network create --subnet 203.0.113.0/24 stv-public
-      - name: Native component tests
-        if: ${{ !cancelled() }}
-        uses: shreyasajj/ci/actions/test-level@latest
-        with:
-          level: component
-          command: >-
-            eval "$DOCKER_RUN --network stv-public -e STREMIO_TV_TEST_NETWORK=1
-            stremio-tv-native-dev sh native/dev/run-tests.sh component"
-      - name: Build and test on headless Weston
-        if: ${{ !cancelled() }}
-        uses: shreyasajj/ci/actions/test-level@latest
-        with:
-          level: integration
-          command: eval "$DOCKER_RUN stremio-tv-native-dev sh native/dev/run-tests.sh integration"
-      - name: Upload screenshots
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-test-screenshots
-          path: test/shots/native-*.png
-          if-no-files-found: ignore
-          retention-days: 7
+      # test/ci-level.sh runs a level's web UI tests (node --test under c8, Chromium for the
+      # browser levels) and then the native shell's tests of the same level in the dev
+      # container: Qt Test programs for unit and component, the real binary on headless
+      # Weston (and once on Xvfb) for integration. JUnit XML into $CI_RESULTS_DIR, Cobertura
+      # into $CI_COVERAGE_DIR.
+      unit: sh test/ci-level.sh unit
+      component: sh test/ci-level.sh component
+      integration: sh test/ci-level.sh integration
+      timeout-minutes: 45
 
   # Pull requests build the x86_64 bundle once, so a change that breaks the Flatpak is seen
   # before it reaches main; the release builds both architectures below.
-  flatpak-check:
-    name: Flatpak (pull request)
+  package:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -152,7 +88,7 @@ jobs:
           echo "The bundle carries 0.0.1 in its metainfo and its binary."
 
   report:
-    needs: [ci, native, flatpak-check]
+    needs: [ci, package]
     if: always()
     permissions:
       contents: read
