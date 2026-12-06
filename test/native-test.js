@@ -135,6 +135,14 @@ function recordPeak(source, ms) {
   check('native bridge exposes window.shell', true);
   check('embedded mpv is available', await page.evaluate(() => !!window.shell.mpv));
 
+  // Let the first start finish before reloading: it installs the default addons over the
+  // network (up to 15 s each) and then renders Home. A reload in the middle of that aborts its
+  // requests, and the reloaded page then failed to load some of its own modules
+  // (net::ERR_FAILED for js/screens/*.js), so it never started. The old page would also write
+  // its addons over the ones seeded below.
+  check('first start finishes', !!await waitFor(() => page.evaluate(() => localStorage.getItem('stv.firstRunDone') === '1'
+    && !!window.stremioTV?.router && !!document.querySelector('#screens .screen')), { timeout: 45000, interval: 250 }));
+
   // Seed the mock addon + skip first run, then reload into it.
   const manifest = await (await fetch(`${mockAddon.BASE}/manifest.json`)).json();
   await page.evaluate(([m, base]) => {
