@@ -12,7 +12,9 @@
 
 const path = require('path');
 const fs = require('fs');
-const { spawn, execFile } = require('child_process');
+const os = require('os');
+const https = require('https');
+const { spawn, execFile, execFileSync } = require('child_process');
 const { randomUUID } = require('crypto');
 const { CdpPage } = require('../lib/cdp-page.js');
 const { PNG } = require('playwright-core/lib/utilsBundle');
@@ -24,6 +26,8 @@ const { saveCoverage } = require('../lib/browser-coverage.js');
 const BIN = process.env.NATIVE_BIN || path.join(__dirname, '..', '..', 'native', 'build', 'stremio-tv-native');
 const CDP_PORT = Number(process.env.CDP_PORT || 9333);
 const SHOT_DIR = process.env.SHOT_DIR || path.join(__dirname, '..', 'shots');
+// The host ui/js/trailer.js embeds trailers from.
+const EMBED_HOST = 'www.youtube-nocookie.com';
 
 // Shared memory in use (Chromium and PulseAudio keep buffers there; a container has 64 MB).
 function shmUsage() {
@@ -62,12 +66,35 @@ function recordPeak(source, ms) {
   });
 }
 
+// Stands in for YouTube's embed host over HTTPS (a throwaway self-signed certificate; the app
+// is told to map the host here and accept it) and records each request's Referer.
+async function startEmbedProbe() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'embed-probe-'));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', `/CN=${EMBED_HOST}`,
+    '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem')], { stdio: 'ignore' });
+  const requests = [];
+  const server = https.createServer({
+    key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')),
+  }, (req, res) => {
+    requests.push({ path: req.url, referer: req.headers.referer || null });
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<!doctype html><title>probe</title>');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  fs.rmSync(dir, { recursive: true, force: true });
+  return { port: server.address().port, requests, close: () => new Promise((resolve) => server.close(() => resolve())) };
+}
+
 flow('native shell end to end', async ({ check, cleanup }) => {
   const addon = mockAddon.createServer().listen(mockAddon.PORT);
   cleanup(() => new Promise((resolve) => { addon.closeAllConnections?.(); addon.close(() => resolve()); }));
   fs.mkdirSync(SHOT_DIR, { recursive: true });
+  const probe = await startEmbedProbe();
+  cleanup(() => probe.close());
 
-  const app = spawn(BIN, [], {
+  // Chromium switches on the command line (Qt WebEngine passes them on): the trailer host
+  // resolves to the local probe, whose certificate is self-signed.
+  const app = spawn(BIN, [`--host-resolver-rules=MAP ${EMBED_HOST} 127.0.0.1`, '--ignore-certificate-errors'], {
     env: {
       ...process.env,
       STREMIO_TV_TEST: '1',
@@ -338,6 +365,24 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   const fetched = await page.evaluate((u) => window.shell.proxyFetch(u), `${mockAddon.BASE}/sample.srt`);
   await check('proxyFetch returns subtitle text', fetched.ok && fetched.body.includes('-->'), `status ${fetched.status}`);
 
+  // ---- Trailer embeds: YouTube plays them only when a referrer names the app ----
+  const frame = (p) => page.evaluate((src) => new Promise((resolve) => {
+    const f = document.createElement('iframe');
+    f.style.display = 'none';
+    const done = (ok) => { f.remove(); resolve(ok); };
+    f.onload = () => done(true);
+    setTimeout(() => done(false), 8000);
+    f.src = src;
+    document.body.appendChild(f);
+  }), `https://${EMBED_HOST}:${probe.port}${p}`);
+  await frame('/embed/probe');
+  await frame('/watch/probe');
+  const seen = (p) => probe.requests.find((r) => r.path === p);
+  await check('trailer embed requests name the app as referrer',
+    seen('/embed/probe')?.referer === 'https://io.github.shreyasajj.stremiotv/', JSON.stringify(probe.requests));
+  await check('other pages of the trailer host get no referrer', !!seen('/watch/probe') && !seen('/watch/probe').referer,
+    JSON.stringify(probe.requests));
+
   // ---- Home Assistant over MQTT, against a real Mosquitto ----
   let broker = null;
   let mdns = null;
@@ -376,7 +421,7 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     const execute = (req) => new Promise((resolve, reject) => {
       execFile('dbus-send', ['--session', '--print-reply', '--reply-timeout=25000',
         '--dest=io.github.shreyasajj.StremioTV.Control', '/io/github/shreyasajj/StremioTV/Control',
-        'io.github.shreyasajj.StremioTV.Control.Execute', 'string:' + JSON.stringify(req)],
+        'io.github.shreyasajj.StremioTV.Control.Execute', 'string:' + (typeof req === 'string' ? req : JSON.stringify(req))],
         (error, output) => {
           if (error) return reject(error);
           try { resolve(JSON.parse(output.slice(output.indexOf('{'), output.lastIndexOf('}') + 1))); }
@@ -387,6 +432,14 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await check('bridge: renderer ready', (await call('get_state')).result?.ready === true);
     const unsafe = await call('open', {content_type:'movie', content_id:'https://example.org'});
     await check('bridge: arbitrary URLs rejected', !unsafe.ok && unsafe.error.code === 'invalid_request');
+    const refusals = [
+      [await execute('{"id": "x", "command": '), 'invalid_request'],
+      [await call('reboot'), 'unsupported'],
+      [await call('open', {content_type:'channel', content_id:'mock:movie1'}), 'unsupported'],
+      [await call('seek', {position:-5}), 'invalid_request'],
+    ];
+    await check('bridge: malformed, unsupported and out-of-range requests refused',
+      refusals.every(([r, code]) => r.ok === false && r.error?.code === code), JSON.stringify(refusals.map(([r]) => r.error?.code)));
     const movie = {id:randomUUID(), command:'open',content_type:'movie',content_id:'mock:movie2'};
     await check('bridge: movie navigation acknowledged', (await execute(movie)).result?.delivery === 'detail');
     const count = await page.count('.detail-screen');
