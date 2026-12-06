@@ -496,6 +496,12 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await check('HA: status shows Connected', !!connected, await sub('toggle'));
     await shot('08-ha-connected');
 
+    // Test connection: the shell connects once more with the stored login.
+    await pressUntil('ArrowDown', async () => (await focusedAttr('data-ha')) === 'test', 20);
+    await key('Enter');
+    const tested = await waitFor(async () => (await sub('test')).startsWith('Connected'), { timeout: 15000 });
+    await check('HA: Test connection reports the broker accepted the login', !!tested, await sub('test'));
+
     // Discovery, availability and the idle state, all retained.
     const discovery = JSON.parse((await ha.retained('homeassistant/device/stremio_tv_living_room/config')) || 'null');
     await check('HA: device discovery published', discovery?.dev?.name === 'Stremio TV' && discovery.dev.ids?.[0] === 'stremio_tv_living_room');
