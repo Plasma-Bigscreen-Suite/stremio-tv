@@ -75,6 +75,11 @@ function recordPeak(source, ms) {
       ...process.env,
       STREMIO_TV_TEST: '1',
       QTWEBENGINE_REMOTE_DEBUGGING: `127.0.0.1:${CDP_PORT}`,
+      // A container's /dev/shm is 64 MB. Chromium keeps its shared memory there (compositor
+      // frames, and a 2 MB pipe per file:// load), and a page reload ran it out: module loads
+      // then failed with net::ERR_FAILED, or the web process was killed. The flag moves that
+      // memory to /tmp; outside a container it changes nothing that matters.
+      QTWEBENGINE_CHROMIUM_FLAGS: `${process.env.QTWEBENGINE_CHROMIUM_FLAGS || ''} --disable-dev-shm-usage`.trim(),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -146,10 +151,8 @@ function recordPeak(source, ms) {
   check('embedded mpv is available', await page.evaluate(() => !!window.shell.mpv));
 
   // Let the first start finish before reloading: it installs the default addons over the
-  // network (up to 15 s each) and then renders Home. A reload in the middle of that aborts its
-  // requests, and the reloaded page then failed to load some of its own modules
-  // (net::ERR_FAILED for js/screens/*.js), so it never started. The old page would also write
-  // its addons over the ones seeded below.
+  // network (up to 15 s each) and then renders Home. Reloading in the middle aborts that, and
+  // the old page could still write its addons over the ones seeded below.
   check('first start finishes', !!await waitFor(() => page.evaluate(() => localStorage.getItem('stv.firstRunDone') === '1'
     && !!window.stremioTV?.router && !!document.querySelector('#screens .screen')), { timeout: 45000, interval: 250 }));
 
