@@ -6,7 +6,10 @@
 // and `shell.homeAssistant` (window.__fakeHA records what the UI configures
 // and publishes; .command(c) and .phone(event) play Home Assistant's and the
 // phone's part).
-module.exports = function installFakeNativeShell() {
+// With { bridge: true } (page.addInitScript(installFakeNativeShell, { bridge: true })) the
+// shell also has the D-Bus control bridge: window.__fakeBridge.request(req) and .cancel(id)
+// play the native side, and .completed collects the UI's answers.
+module.exports = function installFakeNativeShell(options) {
   const subs = { prop: new Set(), loaded: new Set(), end: new Set() };
   const on = (set) => (cb) => { set.add(cb); return () => set.delete(cb); };
   const emit = (set, ...args) => set.forEach((cb) => { try { cb(...args); } catch (e) { console.error(e); } });
@@ -153,16 +156,31 @@ module.exports = function installFakeNativeShell() {
     },
     stopPhoneSetup: () => { if (fakeHA.setup) fakeHA.setup.open = false; },
   };
+  const bridgeSubs = { request: new Set(), cancel: new Set() };
+  const fakeBridge = (window.__fakeBridge = {
+    ready: null,
+    completed: [],
+    request: (req) => emit(bridgeSubs.request, req),
+    cancel: (id) => emit(bridgeSubs.cancel, id),
+  });
+  window.__quits = 0;
   window.shell = {
     isNative: true,
     testMode: true,
-    quit: () => {},
+    quit: () => { window.__quits++; },
     setPlaybackActive: () => {},
     systemStats: () => Promise.resolve({ cpu: 97, process: 380, cores: 4 }),
     onWindowBlur: () => () => {},
     onWindowFocus: () => () => {},
     mpv,
     homeAssistant,
+    bridge: options?.bridge ? {
+      ready: (ready) => { fakeBridge.ready = !!ready; },
+      publish: () => {},
+      complete: (id, result) => fakeBridge.completed.push({ id, result }),
+      onRequest: on(bridgeSubs.request),
+      onCancel: on(bridgeSubs.cancel),
+    } : undefined,
   };
   window.shellReady = Promise.resolve();
 };
