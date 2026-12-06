@@ -73,7 +73,7 @@ function recordPeak(source, ms) {
     for (const line of String(d).split('\n')) {
       if (!line.trim()) continue;
       appLog.push(line);
-      if (process.env.VERBOSE || /\[mpv\]|GL:|error|Error|FAIL|terminated/.test(line)) console.log('  app:', line);
+      if (process.env.VERBOSE || /\[mpv\]|GL:|error|Error|ERROR|FATAL|FAIL|terminated/.test(line)) console.log('  app:', line);
     }
   };
   app.stdout.on('data', onOutput);
@@ -152,7 +152,11 @@ function recordPeak(source, ms) {
         qt: typeof qt, transport: typeof qt !== 'undefined' && !!qt.webChannelTransport,
         shellReady: !!window.shellReady, shell: !!window.shell, bridge: !!window.shell?.bridge,
         stremioTV: !!window.stremioTV, screens: document.querySelectorAll('.screen').length,
+        navigation: performance.getEntriesByType('navigation').map((n) => `${n.type} ${Math.round(n.duration)}ms`),
+        resources: performance.getEntriesByType('resource').filter((r) => r.name.startsWith('file:'))
+          .map((r) => `${r.name.split('/').pop()} ${Math.round(r.duration)}ms`).join(' '),
       })).catch((err) => `evaluate failed: ${err.message}`);
+      console.log('browser log:\n  ' + page.log.join('\n  '));
       console.log('after reload:', JSON.stringify(state));
       console.log('--- last app log lines ---\n' + appLog.slice(-60).join('\n'));
       throw e;
