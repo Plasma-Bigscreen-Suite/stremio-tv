@@ -160,9 +160,9 @@ jobs:
     uses: shreyasajj/ci/.github/workflows/report.yml@latest
     with:
       needs: ${{ toJSON(needs) }}
-      # The standard is 100. Until it is reached this is the combined line coverage last
-      # measured, whole percent: it only goes up.
-      gates: combined=92
+      # Every measured line is covered; the few lines no test can reach carry a
+      # GCOVR_EXCL marker with the reason.
+      gates: combined=100
 
   version:
     needs: report
