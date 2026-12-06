@@ -159,6 +159,13 @@ flow('player menus and end of file through libmpv', async ({ check, cleanup }) =
   await check('resuming plays the track chosen while paused',
     (await mpvLog()).slice(releasedAt).some((l) => l[0] === 'set' && l[1] === 'aid' && l[2] === '2'),
     JSON.stringify((await mpvLog()).slice(releasedAt)));
+  // While playing, a chosen track goes to mpv at once.
+  const playingAt = (await mpvLog()).length;
+  await h.playerButton('Audio');
+  await h.pick('English');
+  await check('a track chosen while playing is set at once',
+    (await mpvLog()).slice(playingAt).some((l) => l[0] === 'set' && l[1] === 'aid' && l[2] === '1'),
+    JSON.stringify((await mpvLog()).slice(playingAt)));
 
   await page.evaluate(() => window.__fakeMpv.emit('track-list', [{ id: 1, type: 'video', selected: true }]));
   await h.playerButton('Audio');

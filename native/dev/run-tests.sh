@@ -51,7 +51,7 @@ case "$LEVEL" in
     component)
         found=0
         for program in "$BUILD"/tests/tst_*; do
-            [ -x "$program" ] || continue
+            [ -f "$program" ] && [ -x "$program" ] || continue
             [ "$(basename "$program")" = tst_pure ] && continue
             found=1
             run_qtest "$program" || status=1

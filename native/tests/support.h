@@ -12,6 +12,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <memory>
+#include <unistd.h>
 
 namespace support {
 
@@ -129,6 +130,9 @@ public:
         if (program.isEmpty() || !dir.isValid()) return false;
         port = fixedPort ? fixedPort : freePort();
         QByteArray conf = "listener " + QByteArray::number(port) + " 127.0.0.1\npersistence false\n";
+        // Started as root (the CI container), mosquitto switches to its own user, which cannot
+        // read a password file in a private temporary directory.
+        if (::geteuid() == 0) conf += "user root\n";
         if (users.isEmpty()) {
             conf += "allow_anonymous true\n";
         } else {
