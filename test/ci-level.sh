@@ -14,13 +14,17 @@ case "$level" in
 esac
 : "${CI_RESULTS_DIR:=test-results/$level}" "${CI_COVERAGE_DIR:=coverage/$level}"
 temp="${RUNNER_TEMP:-/tmp}"
-image=stremio-tv-native-dev
 
-# The image builds while the Node tests run.
-log="$temp/native-image-$level.log"
-started=$(date +%s)
-docker build -t "$image" native/dev > "$log" 2>&1 &
-build=$!
+# In CI the shared workflow has built the image (with a layer cache) and named it CI_IMAGE.
+# Otherwise it builds here, while the Node tests run.
+image="${CI_IMAGE:-stremio-tv-native-dev}"
+build=""
+if [ -z "${CI_IMAGE:-}" ]; then
+    log="$temp/native-image-$level.log"
+    started=$(date +%s)
+    docker build -t "$image" native/dev > "$log" 2>&1 &
+    build=$!
+fi
 
 status=0
 if [ "$level" != integration ]; then
@@ -28,12 +32,16 @@ if [ "$level" != integration ]; then
         node test/run-level.js "$level" || status=1
 fi
 
-if ! wait "$build"; then
-    cat "$log"
-    echo "::error::the dev image did not build"
-    exit 1
+if [ -n "$build" ]; then
+    if ! wait "$build"; then
+        cat "$log"
+        echo "::error::the dev image did not build"
+        exit 1
+    fi
+    echo "Dev image ready $(( $(date +%s) - started )) s after the start of this level"
+else
+    echo "Dev image $image built by the workflow"
 fi
-echo "Dev image ready $(( $(date +%s) - started )) s after the start of this level"
 
 # The component tests get a network of their own in a public test range (TEST-NET-3,
 # RFC 5737): the phone setup page must refuse a peer outside the home network, and its mDNS
