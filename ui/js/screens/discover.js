@@ -13,8 +13,6 @@ import { Storage } from '../storage.js';
 
 const META_WAIT_MS = 1500; // how long OK waits for a title's full details
 
-const PAGE = 50;
-
 export async function render({ router }) {
   const root = el('div', { class: 'screen' });
   root.append(el('h1', { class: 'screen-title', text: 'Discover' }));

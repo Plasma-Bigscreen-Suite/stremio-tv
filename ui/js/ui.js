@@ -107,7 +107,7 @@ export function pickerModal(title, options, { selectedValue } = {}) {
   });
 }
 
-export function confirmModal(title, { okLabel = 'OK', cancelLabel = 'Cancel', danger = false } = {}) {
+export function confirmModal(title, { okLabel = 'OK', cancelLabel = 'Cancel' } = {}) {
   return pickerModal(title, [
     { label: cancelLabel, value: false },
     { label: okLabel, value: true },

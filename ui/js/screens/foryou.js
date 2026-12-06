@@ -7,7 +7,6 @@ import { Storage, Profiles } from '../storage.js';
 import { browsableCatalogs, getCatalog, catalogSupportsExtra, catalogRequiredExtra, genreOptions } from '../addons.js';
 import { cachedMeta } from '../art.js';
 import { tasteProfile, likedGenres, rank } from '../recommend.js';
-import { Nav } from '../nav.js';
 
 const TOP_GENRES = 3;    // genres mixed into Top picks
 const MAX_CHIPS = 8;

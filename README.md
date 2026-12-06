@@ -228,22 +228,49 @@ WebEngine view over libmpv. A source build loads `ui/` directly, so UI edits onl
 app restart (see [native/README.md](native/README.md)).
 
 ```bash
-npm ci                    # test tooling (playwright-core)
+npm ci                    # test tooling (playwright-core, c8, ESLint)
 npm run serve             # serve the UI at http://127.0.0.1:8099/ui/index.html
 npm run mock-addon        # local offline test addon on http://127.0.0.1:7010
+npm run lint              # ESLint over ui/js, native/bridge.js and test/
+npm run test:unit         # pure modules in Node (test/unit)
+npm run test:component    # headless Chromium drives the UI with arrow keys, against the mock
+                          # addon and a simulated native shell (test/component; SHOTS=1 for screenshots)
 npm run test:addons       # live addon-protocol smoke test against Cinemeta (needs internet)
-npm run test:ui           # headless Chromium drives the UI with arrow keys (SHOTS=1 for screenshots)
-npm run test:native-flow  # player flow against a simulated native shell
 ```
 
-The UI tests need a Chromium binary (`CHROMIUM_PATH`). The end-to-end test of the real
-app (Qt, libmpv, Wayland, PulseAudio, and the Home Assistant link against a real Mosquitto
-broker) runs in Docker:
+Each level runs `node --test` under c8 and writes JUnit XML to `test-results/<level>` and
+line coverage to `coverage/<level>`. The component tests need a Chromium binary
+(`CHROMIUM_PATH`). The native shell has the same three levels, run in Docker by
+`native/dev/run-tests.sh <level>`: `unit` is `native/tests/tst_pure` (the shell's pure
+functions), `component` is every other Qt Test program in `native/tests` (one class each
+against a private D-Bus, local sockets, a real or fake MQTT broker, libmpv without a window),
+and `integration` (the default) is the end-to-end test of the real app (Qt, libmpv, Wayland,
+PulseAudio, and the Home Assistant link against a real Mosquitto broker). `-e COVERAGE=ON` also
+measures the C++:
 
 ```bash
 docker build -t stremio-tv-native-dev native/dev
-docker run --rm -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh
+docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh unit
+docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh component
+docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-native-dev sh native/dev/run-tests.sh
 ```
+
+CI (`.github/workflows/ci.yml`, built on [shreyasajj/ci](https://github.com/shreyasajj/ci))
+runs all three levels and reports their combined line coverage of `ui/js`, `native/bridge.js`
+and the C++ in `native/`. Not measured: `native/qml/Main.qml` (no coverage tool reads QML),
+`native/third_party` and the tests themselves. The coverage build compiles the shell's own
+C++ with `-fno-exceptions` (it throws nothing), so gcov does not count exception clean-up as
+lines.
+
+### Releases
+
+Every push to `main` that passes CI is released as the next `vX.Y.Z`, with the version worked
+out from the conventional commit messages since the last tag (`feat:` raises the minor, a
+breaking change (`feat!:`) the major, anything else the patch). The release carries
+`stremio-tv-x86_64.flatpak`, `stremio-tv-aarch64.flatpak` and `SHA256SUMS`; the version is
+stamped into the bundle at build time (`native/packaging/stamp-version.sh`) and never
+committed, so `package.json` stays at `0.0.0`. If a release build fails, nothing is published:
+open the failed run and use "Re-run failed jobs".
 
 Project layout: `native/` is the Qt shell; `ui/` holds `js/nav.js` (spatial navigation),
 `js/addons.js` (addon protocol client), `js/player.js` (player + overlay),

@@ -173,12 +173,6 @@ export async function render({ router, params = {} }) {
   }
   Nav.pushKeyHandler(physicalKeys);
 
-  // Used by the global type-anywhere handler.
-  root._openSearchKeyboard = (ch) => {
-    kb.setText(kb.text() + (ch || ''));
-    kb.focus();
-  };
-
   if (kb.text()) liveSearch(kb.text());
   else showHistory();
   return root;

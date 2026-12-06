@@ -1,0 +1,250 @@
+// ShellBridge in an offscreen QGuiApplication on a private session bus: fetches from a local
+// HTTP server, machine load from /proc, the screensaver inhibit against a fake
+// org.freedesktop.ScreenSaver, screenshots and quitting.
+#include "shellbridge.h"
+#include "support.h"
+#include <QClipboard>
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QElapsedTimer>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QImage>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
+#include <QSignalSpy>
+#include <QTimer>
+
+namespace {
+const char *const kScreenSaver = "org.freedesktop.ScreenSaver";
+
+// The desktop's screensaver, on its own connection: Inhibit hands out cookie 42.
+class FakeScreenSaver : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.ScreenSaver")
+public:
+    QStringList inhibits;
+    QList<uint> released;
+public slots:
+    uint Inhibit(const QString &application, const QString &reason) {
+        inhibits << application + QLatin1Char('|') + reason;
+        return 42;
+    }
+    void UnInhibit(uint cookie) { released << cookie; }
+};
+
+// Answers every request with the status and body chosen by its path.
+class HttpServer : public QObject {
+public:
+    QTcpServer server;
+    HttpServer() {
+        server.listen(QHostAddress::LocalHost, 0);
+        connect(&server, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket *s = server.nextPendingConnection()) {
+                connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
+                connect(s, &QTcpSocket::readyRead, s, [s] {
+                    const QByteArray request = s->readAll();
+                    const bool found = request.startsWith("GET /subs.srt ");
+                    const QByteArray body = found ? QByteArray("1\n00:00:01,000 --> 00:00:02,000\nHallo\n") : "missing";
+                    s->write((found ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 404 Not Found\r\n")
+                             + QByteArray("Content-Type: text/plain; charset=utf-8\r\nContent-Length: ")
+                             + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    s->disconnectFromHost();
+                });
+            }
+        });
+    }
+    QString url(const char *path) const { return QStringLiteral("http://127.0.0.1:%1%2").arg(server.serverPort()).arg(QLatin1String(path)); }
+};
+
+QVariantMap fetch(ShellBridge &bridge, const QString &url, int id) {
+    QSignalSpy done(&bridge, &ShellBridge::proxyFetchDone);
+    bridge.proxyFetch(url, id);
+    if (done.isEmpty() && !done.wait(5000)) return {{"timeout", true}};
+    if (done.at(0).at(0).toInt() != id) return {{"wrong id", true}};
+    return done.at(0).at(1).toMap();
+}
+}
+
+class TestShellBridge : public QObject {
+    Q_OBJECT
+    QDBusConnection desktop = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("desktop"));
+    FakeScreenSaver screensaver;
+
+    bool screensaverOnBus() {
+        return QDBusConnection::sessionBus().interface()->isServiceRegistered(QLatin1String(kScreenSaver));
+    }
+
+private slots:
+    void initTestCase() {
+        QVERIFY2(qEnvironmentVariableIsSet("DBUS_SESSION_BUS_ADDRESS"), "run under dbus-run-session");
+        QVERIFY(desktop.isConnected());
+        qunsetenv("STREMIO_TV_TEST");
+        qunsetenv("STREMIO_TV_UI");
+        qunsetenv("STREMIO_TV_WINDOWED");
+    }
+
+    void proxyFetch() {
+        HttpServer http;
+        ShellBridge bridge;
+        const auto ok = fetch(bridge, http.url("/subs.srt"), 1);
+        QCOMPARE(ok.value("ok").toBool(), true);
+        QCOMPARE(ok.value("status").toInt(), 200);
+        QCOMPARE(ok.value("contentType").toString(), QStringLiteral("text/plain; charset=utf-8"));
+        QVERIFY(ok.value("body").toString().contains(QStringLiteral("Hallo")));
+        QVERIFY(!ok.contains("error"));
+
+        const auto missing = fetch(bridge, http.url("/gone.srt"), 2);
+        QCOMPARE(missing.value("ok").toBool(), false);
+        QCOMPARE(missing.value("status").toInt(), 404);
+        QCOMPARE(missing.value("body").toString(), QStringLiteral("missing"));
+
+        const auto refused = fetch(bridge, QStringLiteral("http://127.0.0.1:%1/x").arg(support::freePort()), 3);
+        QCOMPARE(refused.value("ok").toBool(), false);
+        QCOMPARE(refused.value("status").toInt(), 0);
+        QVERIFY(!refused.value("error").toString().isEmpty());
+
+        for (const QString &url : {QStringLiteral("file:///etc/passwd"), QStringLiteral("ftp://127.0.0.1/a"), QString()}) {
+            const auto denied = fetch(bridge, url, 4);
+            QCOMPARE(denied.value("ok").toBool(), false);
+            QCOMPARE(denied.value("error").toString(), QStringLiteral("Only http(s) URLs allowed"));
+        }
+    }
+
+    void systemStats() {
+        ShellBridge bridge;
+        const auto first = bridge.systemStats();
+        const qlonglong cores = first.value("cores").toLongLong();
+        QVERIFY(cores >= 1);
+        QVERIFY(!first.contains("cpu"));
+        QVERIFY(!first.contains("process"));
+        // Keep this process busy for a while so the second sample has something to show.
+        QElapsedTimer busy;
+        busy.start();
+        volatile quint64 spin = 0;
+        while (busy.elapsed() < 300) spin = spin + 1;
+        const auto second = bridge.systemStats();
+        QVERIFY(second.contains("cpu"));
+        const double cpu = second.value("cpu").toDouble();
+        QVERIFY2(cpu >= 0 && cpu <= 100, qPrintable(QString::number(cpu)));
+        const double process = second.value("process").toDouble();
+        QVERIFY2(process > 0 && process <= 100.0 * double(cores) + 1, qPrintable(QString::number(process)));
+        if (second.contains("gpu")) QVERIFY(second.value("gpu").toInt() >= 0);
+    }
+
+    void inhibitsTheScreensaverWhilePlaying() {
+        QVERIFY(desktop.registerObject(QStringLiteral("/ScreenSaver"), &screensaver, QDBusConnection::ExportAllSlots));
+        QVERIFY(desktop.registerService(QLatin1String(kScreenSaver)));
+        QVERIFY(screensaverOnBus());
+        screensaver.inhibits.clear();
+        screensaver.released.clear();
+        {
+            ShellBridge bridge;
+            bridge.setPlaybackActive(true);
+            // Asked again before the answer: still one inhibit.
+            bridge.setPlaybackActive(true);
+            QVERIFY(support::waitFor([&] { return screensaver.inhibits.size() == 1; }));
+            QCOMPARE(screensaver.inhibits.at(0), QStringLiteral("Stremio TV|Playing video"));
+            QTest::qWait(100);
+            bridge.setPlaybackActive(false);
+            QVERIFY(support::waitFor([&] { return screensaver.released == QList<uint>{42}; }));
+
+            // Paused before the screensaver answered: released once the cookie arrives.
+            bridge.setPlaybackActive(true);
+            bridge.setPlaybackActive(false);
+            QVERIFY(support::waitFor([&] { return screensaver.released.size() == 2; }));
+            QCOMPARE(screensaver.inhibits.size(), 2);
+
+            // Destroyed while inhibiting: released as well.
+            bridge.setPlaybackActive(true);
+            QVERIFY(support::waitFor([&] { return screensaver.inhibits.size() == 3; }));
+            QTest::qWait(100);
+        }
+        QVERIFY(support::waitFor([&] { return screensaver.released.size() == 3; }));
+        QCOMPARE(screensaver.released, (QList<uint>{42, 42, 42}));
+        desktop.unregisterService(QLatin1String(kScreenSaver));
+        desktop.unregisterObject(QStringLiteral("/ScreenSaver"));
+    }
+
+    void noScreensaverOnTheBus() {
+        QVERIFY(support::waitFor([&] { return !screensaverOnBus(); }));
+        ShellBridge bridge;
+        bridge.setPlaybackActive(true);
+        QTest::qWait(300);
+        // Nothing to release: the call failed, so no cookie was kept.
+        bridge.setPlaybackActive(false);
+        QTest::qWait(100);
+        QCOMPARE(screensaver.released.size(), 3);
+    }
+
+    void screenshotsOnlyInTestMode() {
+        ShellBridge bridge;
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("shot.png"));
+        QCOMPARE(bridge.testMode(), false);
+        QCOMPARE(bridge.saveScreenshot(path), false);
+        qputenv("STREMIO_TV_TEST", "1");
+        QCOMPARE(bridge.testMode(), true);
+        // In test mode, but no window to grab.
+        QCOMPARE(bridge.saveScreenshot(path), false);
+
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        QQuickWindow window;
+        window.setColor(Qt::red);
+        window.resize(64, 48);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QCOMPARE(bridge.saveScreenshot(path), true);
+        const QImage shot(path);
+        QCOMPARE(shot.size(), QSize(64, 48));
+        QCOMPARE(QColor(shot.pixel(10, 10)), QColor(Qt::red));
+        qputenv("STREMIO_TV_TEST", "0");
+        QCOMPARE(bridge.testMode(), false);
+        qunsetenv("STREMIO_TV_TEST");
+    }
+
+    void settingsFromTheEnvironment() {
+        ShellBridge bridge;
+        QCOMPARE(bridge.windowed(), false);
+        qputenv("STREMIO_TV_WINDOWED", "1");
+        QCOMPARE(bridge.windowed(), true);
+        qunsetenv("STREMIO_TV_WINDOWED");
+
+        qputenv("STREMIO_TV_UI", "some/where/index.html");
+        QCOMPARE(bridge.uiUrl(), QUrl::fromLocalFile(QFileInfo(QStringLiteral("some/where/index.html")).absoluteFilePath()));
+        qunsetenv("STREMIO_TV_UI");
+        QCOMPARE(bridge.uiUrl(), QUrl::fromLocalFile(QStringLiteral(STREMIO_TV_SOURCE_UI "/index.html")));
+
+        // Without the app's QML resources only the source name is left.
+        QVERIFY(bridge.injectScript().endsWith(QStringLiteral("\n//# sourceURL=stremio-tv-bridge.js\n")));
+    }
+
+    void videoLayerChangesOnce() {
+        ShellBridge bridge;
+        QSignalSpy changed(&bridge, &ShellBridge::videoLayerChanged);
+        bridge.setVideoLayer(true);
+        bridge.setVideoLayer(true);
+        QCOMPARE(bridge.videoLayer(), true);
+        bridge.setVideoLayer(false);
+        QCOMPARE(changed.count(), 2);
+    }
+
+    void readsTheClipboard() {
+        ShellBridge bridge;
+        QGuiApplication::clipboard()->setText(QStringLiteral("magnet:?xt=urn:btih:abc"));
+        QCOMPARE(bridge.readClipboard(), QStringLiteral("magnet:?xt=urn:btih:abc"));
+    }
+
+    void quitEndsTheEventLoop() {
+        ShellBridge bridge;
+        QTimer::singleShot(0, &bridge, &ShellBridge::quit);
+        QTimer guard;
+        guard.setSingleShot(true);
+        connect(&guard, &QTimer::timeout, qApp, [] { QCoreApplication::exit(7); });
+        guard.start(5000);
+        QCOMPARE(QCoreApplication::exec(), 0);
+    }
+};
+
+QTEST_MAIN(TestShellBridge)
+#include "tst_shellbridge.moc"

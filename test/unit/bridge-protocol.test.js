@@ -1,7 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const protocol = import('data:text/javascript;base64,' + fs.readFileSync(require('node:path').join(__dirname, '../ui/js/bridge-protocol.js')).toString('base64'));
+const protocol = import('../../ui/js/bridge-protocol.js');
 function deps() {
   const calls = [];
   return {calls, getMeta: async () => ({id: 'tt123', videos: [{id: 'tt123:2:3'}]}),

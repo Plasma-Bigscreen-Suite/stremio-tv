@@ -7,7 +7,7 @@ Ambient) see what is playing and can pause, resume, seek and stop it.
 - Bus name: `org.mpris.MediaPlayer2.io.github.shreyasajj.StremioTV`
 - Object: `/org/mpris/MediaPlayer2`
 - Interfaces: `org.mpris.MediaPlayer2` and `org.mpris.MediaPlayer2.Player`
-- Code: `native/mpris.h`, `native/mpris.cpp`; checks: `test/mpris-checks.js` (run by the
+- Code: `native/mpris.h`, `native/mpris.cpp`; checks: `test/lib/mpris-checks.js` (run by the
   native end-to-end test)
 
 ## What it publishes

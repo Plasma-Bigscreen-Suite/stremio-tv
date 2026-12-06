@@ -1,5 +1,5 @@
 // MPRIS checks for the native end-to-end test: the real binary on the test's private bus.
-// Called once from native-test.js, with the player closed.
+// Called once from test/integration/native.test.js, with the player closed.
 const { execFile, spawn } = require('child_process');
 const path = require('path');
 const { randomUUID } = require('crypto');
@@ -77,13 +77,13 @@ async function mprisChecks(ctx) {
   // ---- Presence ----
   const owner = await dbusSend(['--dest=org.freedesktop.DBus', '/org/freedesktop/DBus',
     'org.freedesktop.DBus.NameHasOwner', `string:${DEST}`]);
-  check('mpris: name is owned', /boolean true/.test(owner.out), owner.out.trim().split('\n').pop());
+  await check('mpris: name is owned', /boolean true/.test(owner.out), owner.out.trim().split('\n').pop());
   const xml = (await send('org.freedesktop.DBus.Introspectable.Introspect')).out;
-  check('mpris: introspection lists both interfaces', ['interface name="org.mpris.MediaPlayer2"',
+  await check('mpris: introspection lists both interfaces', ['interface name="org.mpris.MediaPlayer2"',
     'interface name="org.mpris.MediaPlayer2.Player"', 'method name="SetPosition"', 'signal name="Seeked"',
     'property name="Metadata" type="a{sv}"'].every((s) => xml.includes(s)));
   const root = await getAll(ROOT);
-  check('mpris: root properties', root.Identity?.value === 'Stremio TV'
+  await check('mpris: root properties', root.Identity?.value === 'Stremio TV'
     && root.DesktopEntry?.value === 'io.github.shreyasajj.StremioTV' && root.CanRaise?.value === true
     && root.CanQuit?.value === false && root.HasTrackList?.value === false
     && root.SupportedUriSchemes?.type === 'array' && root.SupportedMimeTypes?.type === 'array', show(root));
@@ -91,14 +91,14 @@ async function mprisChecks(ctx) {
   // ---- Idle ----
   const idle = await getAll(PLAYER);
   const is = (props, expected) => Object.entries(expected).every(([k, v]) => props[k]?.value === v);
-  check('mpris: idle is Stopped with nothing to control', is(idle, {
+  await check('mpris: idle is Stopped with nothing to control', is(idle, {
     PlaybackStatus: 'Stopped', Rate: 1, MinimumRate: 1, MaximumRate: 1, Volume: 1, CanControl: true,
     CanPlay: false, CanPause: false, CanSeek: false, CanGoNext: false, CanGoPrevious: false,
   }) && idle.Position?.type === 'int64' && idle.Position.value === 0
     && Object.keys(await metadata()).length === 0, show(idle));
   const setRate = await send(`${PROPS}.Set`, `string:${PLAYER}`, 'string:Rate', 'variant:double:2');
   const setVolume = await send(`${PROPS}.Set`, `string:${PLAYER}`, 'string:Volume', 'variant:double:0.5');
-  check('mpris: Rate and Volume are read-only', !setRate.ok && !setVolume.ok && (await get('Rate')) === 1
+  await check('mpris: Rate and Volume are read-only', !setRate.ok && !setVolume.ok && (await get('Rate')) === 1
     && (await get('Volume')) === 1, setRate.err.trim());
 
   // ---- The mapping, through the real web channel ----
@@ -109,30 +109,30 @@ async function mprisChecks(ctx) {
   await publish(film);
   const paused = await waitFor(async () => ((await get('PlaybackStatus')) === 'Paused' ? getAll(PLAYER) : null), { timeout: 5000 });
   const filmMeta = await metadata();
-  check('mpris: a paused film', !!paused && is(paused, { CanPlay: true, CanPause: true, CanSeek: true })
+  await check('mpris: a paused film', !!paused && is(paused, { CanPlay: true, CanPause: true, CanSeek: true })
     && filmMeta['xesam:title']?.value === 'A Film'
     && filmMeta['mpris:length']?.type === 'int64' && filmMeta['mpris:length'].value === 5400250000
     && filmMeta['mpris:artUrl']?.value === 'https://example.org/p.jpg'
     && filmMeta['mpris:trackid']?.type === 'object path' && TRACK.test(filmMeta['mpris:trackid'].value)
     && !filmMeta['xesam:album'], show(filmMeta));
-  check('mpris: position falls back to the snapshot while libmpv is idle', (await get('Position')) === 61500000,
+  await check('mpris: position falls back to the snapshot while libmpv is idle', (await get('Position')) === 61500000,
     String(await get('Position')));
   const announced = (status) => mon.signals().filter((s) => s.member === 'PropertiesChanged'
     && s.props.PlaybackStatus?.value === status && s.body.includes('string "org.mpris.MediaPlayer2.Player"'));
   await waitFor(() => announced('Paused').length, { timeout: 5000 });
   const pausedSignals = announced('Paused');
-  check('mpris: the change is announced once', pausedSignals.length === 1
+  await check('mpris: the change is announced once', pausedSignals.length === 1
     && pausedSignals[0].props.CanSeek?.value === true, `${pausedSignals.length} signals`);
   const n = mon.count();
   await publish(film);
   await publish({ ...film, position: 99 });
   await settle();
-  check('mpris: an identical state announces nothing', mon.count() === n, `${mon.count() - n} more signals`);
+  await check('mpris: an identical state announces nothing', mon.count() === n, `${mon.count() - n} more signals`);
 
   await publish({ state: 'playing', title: 'Live', content_id: 'tt2' });
   await waitFor(async () => (await get('PlaybackStatus')) === 'Playing', { timeout: 5000 });
   const live = await metadata();
-  check('mpris: an unknown duration cannot be sought', !live['mpris:length'] && !live['mpris:artUrl']
+  await check('mpris: an unknown duration cannot be sought', !live['mpris:length'] && !live['mpris:artUrl']
     && (await get('CanSeek')) === false && TRACK.test(live['mpris:trackid']?.value || '')
     && live['mpris:trackid'].value !== filmMeta['mpris:trackid']?.value, show(live));
 
@@ -148,7 +148,7 @@ async function mprisChecks(ctx) {
     const m = await metadata();
     return m['mpris:trackid'] && m['mpris:trackid'].value !== ep?.['mpris:trackid']?.value ? m : null;
   }, { timeout: 5000 });
-  check('mpris: an episode shows its label and its series', ep?.['xesam:title']?.value === 'S01E03 — Pilot'
+  await check('mpris: an episode shows its label and its series', ep?.['xesam:title']?.value === 'S01E03 — Pilot'
     && !!next && next['xesam:title']?.value === 'S01E03 — Pilot', show(ep));
 
   // Season and episode numbers: whole numbers only, season 0 kept, never for a film.
@@ -162,7 +162,7 @@ async function mprisChecks(ctx) {
   const special = await numbers({ ...episode, episode: 'S00E03 — Special', season: 0, episode_number: 3 });
   const odd = await numbers({ ...episode, episode: 'S1.5 — Odd', season: 1.5, episode_number: 1e9 });
   const numberedFilm = await numbers({ ...film, state: 'playing', title: 'Numbered Film', season: 1, episode_number: 1 });
-  check('mpris: season and episode numbers', special?.['xesam:discNumber']?.type === 'int32'
+  await check('mpris: season and episode numbers', special?.['xesam:discNumber']?.type === 'int32'
     && special['xesam:discNumber'].value === 0 && special['xesam:trackNumber']?.value === 3
     && !!odd && !odd['xesam:discNumber'] && !odd['xesam:trackNumber']
     && !!numberedFilm && !numberedFilm['xesam:discNumber'] && !numberedFilm['xesam:trackNumber'],
@@ -170,7 +170,7 @@ async function mprisChecks(ctx) {
 
   await publish({ state: 'buffering', title: 'X' });
   await waitFor(async () => (await get('PlaybackStatus')) === 'Stopped', { timeout: 5000 });
-  check('mpris: anything else is Stopped', (await get('PlaybackStatus')) === 'Stopped'
+  await check('mpris: anything else is Stopped', (await get('PlaybackStatus')) === 'Stopped'
     && Object.keys(await metadata()).length === 0 && (await get('Position')) === 0
     && (await get('CanPlay')) === false);
   await publish({ state: 'idle' });
@@ -178,14 +178,14 @@ async function mprisChecks(ctx) {
   mon.stop();
 
   const state = (await hook('get_state')).result;
-  check('mpris: the control hook is unchanged', state?.ready === true && state.media?.state === 'idle', show(state));
+  await check('mpris: the control hook is unchanged', state?.ready === true && state.media?.state === 'idle', show(state));
 
   await playbackChecks(ctx);
 }
 
 // The television check (native/dev/tv-overlay-check.sh) with a stand-in overlay.
 const overlayCheck = (env) => new Promise((resolve) => execFile('sh', ['native/dev/tv-overlay-check.sh'], {
-  cwd: path.join(__dirname, '..'), timeout: 30000,
+  cwd: path.join(__dirname, '..', '..'), timeout: 30000,
   env: { ...process.env, OVERLAY_CMD: 'sleep 30', BEFORE: '1', DURING: '2', AFTER: '1', ...env },
 }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, out: String(stdout) + String(stderr) })));
 
@@ -204,36 +204,36 @@ async function playbackChecks(ctx) {
     call('SetPosition', 'objpath:/org/mpris/MediaPlayer2/TrackList/NoTrack', 'int64:0'),
     call('OpenUri', 'string:https://example.org/x.mkv')]);
   await page.waitForTimeout(500);
-  check('mpris: idle controls do nothing', idleReplies.every((r) => r.ok) && (await get('PlaybackStatus')) === 'Stopped'
+  await check('mpris: idle controls do nothing', idleReplies.every((r) => r.ok) && (await get('PlaybackStatus')) === 'Stopped'
     && (await mpvGet('idle-active')) === true && await hidden(), idleReplies.map((r) => r.err.trim()).join(' ').slice(0, 200));
   const raised = await send('org.mpris.MediaPlayer2.Raise');
   const quit = await send('org.mpris.MediaPlayer2.Quit');
   await page.waitForTimeout(500);
-  check('mpris: Raise and Quit leave the application running', raised.ok && quit.ok && !ctx.appExited());
+  await check('mpris: Raise and Quit leave the application running', raised.ok && quit.ok && !ctx.appExited());
 
   // ---- An episode, started by the remote ----
   const mon = monitor();
   await page.waitForTimeout(300);
   const opened = await hook('open', { content_type: 'episode', content_id: { series_id: 'mock:series1', video_id: 'mock:series1:2:2' } });
-  check('mpris: the episode opens', opened.ok, show(opened));
+  await check('mpris: the episode opens', opened.ok, show(opened));
   await key('Enter');
   await page.waitForSelector('.modal .list-item', { timeout: 10000 });
   await key('Enter');
   const started = await waitFor(async () => (await get('PlaybackStatus')) === 'Playing', { timeout: 20000 });
   const announced = (want) => mon.signals().some((s) => s.member === 'PropertiesChanged' && s.props.PlaybackStatus?.value === want);
-  check('mpris: playing is announced', !!started && !!await waitFor(() => announced('Playing'), { timeout: 10000 }));
+  await check('mpris: playing is announced', !!started && !!await waitFor(() => announced('Playing'), { timeout: 10000 }));
   const meta = await waitFor(async () => {
     const m = await metadata();
     return m['mpris:length'] ? m : null;
   }, { timeout: 10000 });
-  check('mpris: episode metadata', meta?.['xesam:title']?.value === 'S02E02 — Episode 2'
+  await check('mpris: episode metadata', meta?.['xesam:title']?.value === 'S02E02 — Episode 2'
     && meta['xesam:album']?.value === 'Mock Series' && meta['mpris:length'].type === 'int64'
     && meta['mpris:length'].value > 29000000 && meta['mpris:length'].value < 31000000
     && meta['mpris:trackid']?.type === 'object path' && (await get('CanSeek')) === true
     && meta['xesam:discNumber']?.type === 'int32' && meta['xesam:discNumber'].value === 2
     && meta['xesam:trackNumber']?.type === 'int32' && meta['xesam:trackNumber'].value === 2, show(meta));
   const hookState = (await hook('get_state')).result?.media;
-  check('mpris: the hook and MPRIS agree', hookState?.state === 'playing'
+  await check('mpris: the hook and MPRIS agree', hookState?.state === 'playing'
     && hookState.season === 2 && hookState.episode_number === 2, show(hookState));
 
   // ---- Live position (the published snapshot only moves every 15 s) ----
@@ -248,7 +248,7 @@ async function playbackChecks(ctx) {
     timePos = await mpvGet('time-pos');
     return p2 - p1 > 700000 && p2 - p1 < (Date.now() - t1 + 1000) * 1000 && near(p2 / 1e6, timePos, 1);
   }, { timeout: 15000 });
-  check('mpris: position is live', !!live, `${p1} -> ${p2} after ${Date.now() - t1} ms, time-pos ${timePos}`);
+  await check('mpris: position is live', !!live, `${p1} -> ${p2} after ${Date.now() - t1} ms, time-pos ${timePos}`);
 
   // ---- Pause ----
   await call('Pause');
@@ -257,7 +257,7 @@ async function playbackChecks(ctx) {
   const q1 = await get('Position');
   await page.waitForTimeout(700);
   const q2 = await get('Position');
-  check('mpris: Pause', !!pausedMpv && !!pausedStatus && !!await waitFor(() => announced('Paused'), { timeout: 10000 })
+  await check('mpris: Pause', !!pausedMpv && !!pausedStatus && !!await waitFor(() => announced('Paused'), { timeout: 10000 })
     && q1 === q2, `positions ${q1} ${q2}`);
 
   // ---- Seeks while paused ----
@@ -266,15 +266,15 @@ async function playbackChecks(ctx) {
   await call('SetPosition', `objpath:${track}`, 'int64:3000000');
   const atThree = await waitFor(async () => near(await mpvGet('time-pos'), 3, 1), { timeout: 10000 });
   const seekedThree = await waitFor(() => seekedSignals().find((s) => near(s.seeked, 3000000, 1000000)), { timeout: 10000 });
-  check('mpris: SetPosition', !!atThree && !!seekedThree && near(await get('Position'), 3000000, 1000000),
+  await check('mpris: SetPosition', !!atThree && !!seekedThree && near(await get('Position'), 3000000, 1000000),
     `time-pos ${await mpvGet('time-pos')}, Seeked ${seekedSignals().map((s) => s.seeked).join(',')}`);
   await call('Seek', 'int64:5000000');
   const atEight = await waitFor(async () => near(await mpvGet('time-pos'), 8, 1), { timeout: 10000 });
   const seekedEight = await waitFor(() => seekedSignals().find((s) => near(s.seeked, 8000000, 1000000)), { timeout: 10000 });
-  check('mpris: Seek forward', !!atEight && !!seekedEight,
+  await check('mpris: Seek forward', !!atEight && !!seekedEight,
     `time-pos ${await mpvGet('time-pos')}, Seeked ${seekedSignals().map((s) => s.seeked).join(',')}`);
   await call('Seek', 'int64:-60000000');
-  check('mpris: Seek before the start clamps to zero',
+  await check('mpris: Seek before the start clamps to zero',
     !!await waitFor(async () => (await mpvGet('time-pos')) < 1, { timeout: 10000 }), String(await mpvGet('time-pos')));
   await waitFor(() => seekedSignals().find((s) => s.seeked < 1000000), { timeout: 10000 });
   const seekedBefore = seekedSignals().length;
@@ -282,51 +282,51 @@ async function playbackChecks(ctx) {
   await call('SetPosition', `objpath:${track}`, 'int64:-1');
   await call('SetPosition', `objpath:${track}`, 'int64:999000000');
   await page.waitForTimeout(500);
-  check('mpris: stale, negative and too-far positions are ignored', (await mpvGet('time-pos')) < 1
+  await check('mpris: stale, negative and too-far positions are ignored', (await mpvGet('time-pos')) < 1
     && seekedSignals().length === seekedBefore, `time-pos ${await mpvGet('time-pos')}, Seeked ${seekedSignals().length - seekedBefore} more`);
   const refused = await overlayCheck({});
-  check('mpris: the overlay check refuses a paused player', refused.code === 2 && refused.out.includes('not playing'),
+  await check('mpris: the overlay check refuses a paused player', refused.code === 2 && refused.out.includes('not playing'),
     refused.out.trim());
 
   // ---- Play and PlayPause ----
   await call('Play');
-  check('mpris: Play', !!await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 10000 })
+  await check('mpris: Play', !!await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 10000 })
     && !!await status('Playing'));
   // The script needs the clock running from its first sample.
   const resumedAt = await mpvGet('time-pos');
   await waitFor(async () => (await mpvGet('time-pos')) > resumedAt + 0.3, { timeout: 15000 });
   const passed = await overlayCheck({});
   const rows = passed.out.split('\n').filter((l) => /^(before|during|after) /.test(l));
-  check('mpris: the overlay check passes during playback', passed.code === 0 && rows.length === 4
+  await check('mpris: the overlay check passes during playback', passed.code === 0 && rows.length === 4
     && rows.every((l) => l.includes(' Playing ')) && passed.out.includes('RESULT: PASS'), passed.out.trim().replace(/\n/g, ' | '));
   const gone = await overlayCheck({ OVERLAY_CMD: 'true', DURING: '1' });
-  check('mpris: the overlay check is inconclusive without an overlay', gone.code === 3
+  await check('mpris: the overlay check is inconclusive without an overlay', gone.code === 3
     && gone.out.includes('RESULT: INCONCLUSIVE'), gone.out.trim().replace(/\n/g, ' | '));
   await call('PlayPause');
   const toPaused = await status('Paused');
   await call('PlayPause');
-  check('mpris: PlayPause toggles', !!toPaused && !!await status('Playing'));
+  await check('mpris: PlayPause toggles', !!toPaused && !!await status('Playing'));
 
   // ---- Rate follows libmpv's speed ----
   await page.evaluate(() => window.shell.mpv.set('speed', 2));
   const fast = await waitFor(async () => (await get('Rate')) === 2, { timeout: 10000 });
   const rateSignal = await waitFor(() => mon.signals().some((s) => s.props.Rate?.value === 2), { timeout: 10000 });
   await page.evaluate(() => window.shell.mpv.set('speed', 1));
-  check('mpris: Rate follows the speed', !!fast && !!rateSignal
+  await check('mpris: Rate follows the speed', !!fast && !!rateSignal
     && !!await waitFor(async () => (await get('Rate')) === 1, { timeout: 10000 }));
 
   // ---- Focus loss: the application's own pause, seen from outside ----
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   const blurred = await status('Paused');
   await call('Play');
-  check('mpris: losing focus shows as Paused', !!blurred && !!await status('Playing')
+  await check('mpris: losing focus shows as Paused', !!blurred && !!await status('Playing')
     && !!await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 10000 }));
 
   // ---- Stop ----
   await call('Stop');
   const closed = await waitFor(hidden, { timeout: 10000 });
   const stopped = await status('Stopped');
-  check('mpris: Stop', !!closed && !!stopped && Object.keys(await metadata()).length === 0 && (await get('Position')) === 0
+  await check('mpris: Stop', !!closed && !!stopped && Object.keys(await metadata()).length === 0 && (await get('Position')) === 0
     && !!await waitFor(() => announced('Stopped'), { timeout: 10000 }));
   mon.stop();
 }

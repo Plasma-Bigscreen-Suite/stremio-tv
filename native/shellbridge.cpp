@@ -53,9 +53,11 @@ QUrl ShellBridge::uiUrl() const {
 
 QString ShellBridge::injectScript() const {
     // qwebchannel.js ships inside QtWebChannel's resources; bridge.js builds
-    // `window.shell` on top of it.
+    // `window.shell` on top of it. The sourceURL names the script in DevTools
+    // (and in the JavaScript coverage the tests take).
     return readText(QStringLiteral(":/qtwebchannel/qwebchannel.js")) + QStringLiteral("\n")
-        + readText(QStringLiteral(":/qt/qml/StremioTV/Native/bridge.js"));
+        + readText(QStringLiteral(":/qt/qml/StremioTV/Native/bridge.js"))
+        + QStringLiteral("\n//# sourceURL=stremio-tv-bridge.js\n");
 }
 
 bool ShellBridge::windowed() const { return envFlag("STREMIO_TV_WINDOWED"); }

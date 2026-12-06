@@ -114,7 +114,7 @@ function createServer({ streamDelayMs = 0 } = {}) {
     if ((m = p.match(/^\/meta\/(movie|series)\/(.+)\.json$/))) {
       return json(res, { meta: findMeta(m[2]) });
     }
-    if ((m = p.match(/^\/stream\/(movie|series)\/(.+)\.json$/))) {
+    if (/^\/stream\/(movie|series)\/(.+)\.json$/.test(p)) {
       // Real stream addons (AIOStreams) often take seconds to answer.
       if (streamDelayMs) await new Promise((r) => setTimeout(r, streamDelayMs));
       return json(res, {
@@ -124,7 +124,7 @@ function createServer({ streamDelayMs = 0 } = {}) {
         ],
       });
     }
-    if ((m = p.match(/^\/subtitles\/(movie|series)\/(.+?)(\/.*)?\.json$/))) {
+    if (/^\/subtitles\/(movie|series)\/(.+?)(\/.*)?\.json$/.test(p)) {
       return json(res, { subtitles: [{ id: 'mock-en', lang: 'eng', url: `${BASE}/sample.srt` }] });
     }
     if (p === '/backdrop.png') {
