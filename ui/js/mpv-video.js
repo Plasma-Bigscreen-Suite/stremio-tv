@@ -132,12 +132,6 @@ export class MpvVideo extends EventTarget {
     this.mpv.set('pause', true);
   }
 
-  removeAttribute(name) {
-    if (name === 'src') { this._src = ''; this.mpv.command('stop'); }
-  }
-
-  load() {}
-
   destroy() {
     clearTimeout(this._stallTimer);
     this._unsubscribe.forEach((off) => off());
