@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { relabel } = require('./lib/junit-rows.js');
 
 const ROOT = path.join(__dirname, '..');
 const level = process.argv[2];
@@ -23,6 +24,7 @@ fs.mkdirSync(results, { recursive: true });
 
 const files = fs.readdirSync(dir).filter((f) => f.endsWith('.test.js')).sort()
   .map((f) => path.join('test', level, f));
+const junit = path.join(results, 'junit.xml');
 const run = spawnSync(process.execPath, [
   require.resolve('c8/bin/c8.js'),
   '--all', '--include=ui/js/**', '--include=native/bridge.js',
@@ -32,8 +34,10 @@ const run = spawnSync(process.execPath, [
   // The browser tests share the mock addon's port.
   '--test-concurrency=1',
   '--test-reporter=spec', '--test-reporter-destination=stdout',
-  '--test-reporter=junit', `--test-reporter-destination=${path.join(results, 'junit.xml')}`,
+  '--test-reporter=junit', `--test-reporter-destination=${junit}`,
   ...files,
 ], { cwd: ROOT, stdio: 'inherit' });
 fs.rmSync(temp, { recursive: true, force: true });
+// One report row per flow, not one for test/lib/flow.js (see junit-rows.js).
+if (fs.existsSync(junit)) fs.writeFileSync(junit, relabel(fs.readFileSync(junit, 'utf8')));
 process.exit(run.status ?? 1);
