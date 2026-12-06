@@ -30,7 +30,7 @@ QString endReason(mpv_end_file_reason reason) {
     case MPV_END_FILE_REASON_ERROR: return QStringLiteral("error");
     case MPV_END_FILE_REASON_REDIRECT: return QStringLiteral("redirect");
     }
-    return QStringLiteral("unknown");
+    return QStringLiteral("unknown"); // GCOVR_EXCL_LINE: libmpv sends no end reason outside the enum above
 }
 
 } // namespace

@@ -2,7 +2,8 @@
 # plus a headless Weston so the app can run on a real Wayland compositor, and
 # PulseAudio with a null sink so playback produces audio the test can record.
 # Mosquitto (broker + clients) for the Home Assistant MQTT test; gcovr for the
-# C++ line coverage of a COVERAGE=ON run.
+# C++ line coverage of a COVERAGE=ON run. The en_US.UTF-8 locale for the test that
+# libmpv refuses to start under a non-C number format.
 FROM debian:trixie
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -13,5 +14,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libmpv-dev libgl-dev libegl-dev libmosquitto-dev \
       weston mesa-utils libgl1-mesa-dri libegl-mesa0 \
       pulseaudio pulseaudio-utils mosquitto mosquitto-clients \
-      nodejs npm ca-certificates fonts-noto-core dbus gcovr \
-    && rm -rf /var/lib/apt/lists/*
+      nodejs npm ca-certificates fonts-noto-core dbus gcovr locales \
+    && rm -rf /var/lib/apt/lists/* \
+    && sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen

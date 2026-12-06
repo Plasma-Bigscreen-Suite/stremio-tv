@@ -34,4 +34,10 @@ foreach(test_source IN LISTS test_sources)
     qt_add_executable(${name} ${test_source} support.h)
     target_link_libraries(${name} PRIVATE stremio-tv-testlib Qt6::Test)
     target_compile_definitions(${name} PRIVATE TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../..")
+    # The test's own copy of an inline function from a shell header (available(), core()) is
+    # the one the linker keeps, so it carries the counts for those header lines. The test
+    # sources themselves are left out of the report.
+    if(STREMIO_TV_COVERAGE)
+        target_compile_options(${name} PRIVATE --coverage -O0)
+    endif()
 endforeach()
