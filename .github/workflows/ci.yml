@@ -32,7 +32,7 @@ jobs:
       contents: read
     # node.yml moves back to @latest once shreyasajj/ci releases the image and artifacts inputs,
     # before this merges.
-    uses: shreyasajj/ci/.github/workflows/node.yml@feat/level-image-and-artifacts
+    uses: shreyasajj/ci/.github/workflows/node.yml@latest
     with:
       install: npm ci --ignore-scripts
       env: |
