@@ -30,7 +30,7 @@ jobs:
   ci:
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/node.yml@latest
+    uses: shreyasajj/ci/.github/workflows/node.yml@fix/report-newest-artifact
     with:
       install: npm ci --ignore-scripts
       env: |
@@ -93,7 +93,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: shreyasajj/ci/.github/workflows/report.yml@latest
+    uses: shreyasajj/ci/.github/workflows/report.yml@fix/report-newest-artifact
     with:
       needs: ${{ toJSON(needs) }}
       # Every measured line is covered; the few lines no test can reach carry a
@@ -110,7 +110,7 @@ jobs:
       && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/next-version.yml@latest
+    uses: shreyasajj/ci/.github/workflows/next-version.yml@fix/report-newest-artifact
     with:
       # Only used when no vX.Y.Z tag is reachable; the existing tags (v0.8.1 and earlier) decide.
       initial-version: "0.9.0"
@@ -203,7 +203,7 @@ jobs:
       && needs.build.result == 'success' && needs.checksums.result == 'success' }}
     permissions:
       contents: write
-    uses: shreyasajj/ci/.github/workflows/publish.yml@latest
+    uses: shreyasajj/ci/.github/workflows/publish.yml@fix/report-newest-artifact
     with:
       version: ${{ needs.version.outputs.version }}
       tag: ${{ needs.version.outputs.tag }}
