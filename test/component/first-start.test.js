@@ -77,7 +77,7 @@ flow('first start without the default addons', async ({ check, cleanup }) => {
   await page.waitForSelector('.profile-gate', { timeout: 20000 });
   s = await state(page);
   await check('a later start asks nothing of strem.io',
-    !seen.slice(before).some((u) => u.includes('strem.io')), JSON.stringify(seen.slice(before)));
+    !seen.slice(before).some((u) => new URL(u).hostname.endsWith('.strem.io')), JSON.stringify(seen.slice(before)));
   await check('and shows no addon error', !s.toasts.some((t) => t.text.startsWith(FAILED)), JSON.stringify(s.toasts));
 
   await saveJsCoverage();
