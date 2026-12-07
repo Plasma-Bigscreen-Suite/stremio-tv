@@ -30,6 +30,8 @@ jobs:
   ci:
     permissions:
       contents: read
+    # node.yml moves back to @latest once shreyasajj/ci releases the image and artifacts inputs,
+    # before this merges.
     uses: shreyasajj/ci/.github/workflows/node.yml@latest
     with:
       install: npm ci --ignore-scripts
@@ -45,6 +47,12 @@ jobs:
       unit: sh test/ci-level.sh unit
       component: sh test/ci-level.sh component
       integration: sh test/ci-level.sh integration
+      # The dev image, built before each level with a layer cache the three level jobs and later
+      # runs share, and loaded as CI_IMAGE, which test/ci-level.sh then uses instead of building.
+      image-context: native/dev
+      image-tag: stremio-tv-native-dev
+      # The screenshots the tests take (the integration level's composited window grabs).
+      artifacts: test/shots/*.png
       timeout-minutes: 45
 
   # Pull requests build the x86_64 bundle once, so a change that breaks the Flatpak is seen

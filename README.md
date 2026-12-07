@@ -257,7 +257,10 @@ docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-nativ
 
 CI (`.github/workflows/ci.yml`, built on [shreyasajj/ci](https://github.com/shreyasajj/ci))
 runs all three levels, each with `sh test/ci-level.sh <level>`: the web UI's tests of that level
-on the runner, then the native shell's in the dev container. The report gives their combined
+on the runner, then the native shell's in the dev container. The shared workflow builds that
+image before each level with a layer cache (`image-context`) and the script uses it (`CI_IMAGE`);
+outside CI the script builds it itself. Each level job keeps the screenshots the tests take
+(`test/shots/*.png`) as the artifact `files-<level>`. The report gives their combined
 line coverage of `ui/js`, `native/bridge.js` and the C++ in `native/`. Not measured: `native/qml/Main.qml` (no coverage tool reads QML),
 `native/third_party` and the tests themselves. The coverage build compiles the shell's own
 C++ with `-fno-exceptions` (it throws nothing), so gcov does not count exception clean-up as
