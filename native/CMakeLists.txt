@@ -72,3 +72,9 @@ install(FILES packaging/${STREMIO_TV_APP_ID}.desktop DESTINATION ${CMAKE_INSTALL
 install(FILES packaging/${STREMIO_TV_APP_ID}.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
 install(FILES packaging/${STREMIO_TV_APP_ID}.svg
         DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES ../LICENSE ../THIRD_PARTY_NOTICES.md
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/stremio-tv)
+install(FILES third_party/qrcodegen/LICENSE
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/stremio-tv/qrcodegen)
+install(FILES ../ui/fonts/OFL.txt
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/stremio-tv/inter)

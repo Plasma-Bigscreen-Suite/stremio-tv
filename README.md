@@ -291,3 +291,11 @@ session bus, with single-instance launch and acknowledged movie/series/episode
 navigation. It shares the existing Qt/libmpv player and saved progress; the MQTT
 integration remains independent and backward compatible. See
 [interface, build commands and tests](docs/bigscreen-bridge.md).
+
+## License and third-party notices
+
+The application source is MIT-licensed; see [LICENSE](LICENSE). Bundled fonts,
+vendored code and linked libraries retain their own terms. See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), including the GPL-enabled FFmpeg
+build and the pinned libmpv source/patch used by the Flatpak. The native install
+keeps the application, Nayuki and Inter notices under `share/licenses/stremio-tv`.
