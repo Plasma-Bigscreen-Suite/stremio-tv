@@ -94,6 +94,12 @@ jobs:
           grep -q '<release version="0.0.1"' flatpak_app/files/share/metainfo/io.github.shreyasajj.StremioTV.metainfo.xml
           tr '\0' '\n' < flatpak_app/files/bin/stremio-tv-native | grep -qx 0.0.1
           echo "The bundle carries 0.0.1 in its metainfo and its binary."
+      - name: Check the packaged license notices
+        run: |
+          cmp LICENSE flatpak_app/files/share/licenses/stremio-tv/LICENSE
+          cmp THIRD_PARTY_NOTICES.md flatpak_app/files/share/licenses/stremio-tv/THIRD_PARTY_NOTICES.md
+          cmp native/third_party/qrcodegen/LICENSE flatpak_app/files/share/licenses/stremio-tv/qrcodegen/LICENSE
+          cmp ui/fonts/OFL.txt flatpak_app/files/share/licenses/stremio-tv/inter/OFL.txt
 
   report:
     needs: [ci, package]
