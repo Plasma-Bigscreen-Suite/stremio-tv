@@ -18,6 +18,7 @@ const pinHash = (id, pin) => crypto.createHash('sha256').update(`stv:${id}:${pin
 async function seed(page) {
   const manifest = await (await fetch(`${B}/manifest.json`)).json();
   await page.addInitScript(([m, base]) => {
+    if (window !== window.top) return;
     if (sessionStorage.getItem('seeded')) return;
     sessionStorage.setItem('seeded', '1');
     localStorage.setItem('stv.addons', JSON.stringify([{ transportUrl: base + '/manifest.json', manifest: m }]));
