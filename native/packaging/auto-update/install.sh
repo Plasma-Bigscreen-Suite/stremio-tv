@@ -66,14 +66,15 @@ bundle="stremio-tv-$arch.flatpak"
 echo "Updating Stremio TV ${installed:-?} -> $latest"
 curl -fsSL --retry 3 -o "$work/$bundle" "$BASE/download/$tag/$bundle"
 
-# Releases from 0.9.0 on list their checksums; a mismatch stops here.
-if curl -fsSL --retry 3 -o "$work/SHA256SUMS" "$BASE/download/$tag/SHA256SUMS" 2>/dev/null; then
-  (cd "$work" && grep " $bundle\$" SHA256SUMS | sha256sum -c -) >/dev/null || {
-    echo "Checksum mismatch for $bundle; not installing." >&2
-    exit 1
-  }
-else
-  echo "Release $tag has no SHA256SUMS; installing without a checksum." >&2
+if ! curl -fsSL --retry 3 -o "$work/SHA256SUMS" "$BASE/download/$tag/SHA256SUMS"; then
+  echo "Cannot verify $bundle without SHA256SUMS; leaving the installed version in place." >&2
+  exit 1
+fi
+expected=$(awk -v name="$bundle" '$2 == name || $2 == "*" name { print $1 }' "$work/SHA256SUMS")
+actual=$(sha256sum "$work/$bundle")
+if [ "$expected" != "${actual%% *}" ]; then
+  echo "Missing or incorrect checksum for $bundle; leaving the installed version in place." >&2
+  exit 1
 fi
 
 flatpak install "$scope" --noninteractive --or-update --bundle "$work/$bundle"

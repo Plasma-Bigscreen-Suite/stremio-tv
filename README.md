@@ -99,7 +99,9 @@ day and ten minutes after start-up. It compares the installed version with the l
 downloads the bundle for the box, checks it against the release's `SHA256SUMS` and installs
 it. Playback is not interrupted: the new version starts the next time the app is opened.
 Run `stremio-tv-update` to update right away, `journalctl --user -u stremio-tv-update` to see
-what it did, and the same script with `--remove` to turn it off.
+what it did, and the same script with `--remove` to turn it off. If the release checksum is
+unavailable or incorrect, the updater leaves the installed version in place and retries on
+the next timer run. Rerun the install command above to replace an older updater script.
 
 ## First start & AIOStreams
 
