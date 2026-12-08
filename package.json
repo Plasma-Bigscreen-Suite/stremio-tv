@@ -20,5 +20,11 @@
     "eslint": "10.16.0",
     "globals": "17.15.0",
     "playwright-core": "^1.65.2"
+  },
+  "overrides": {
+    "test-exclude": {
+      "glob": "15.0.0",
+      "minimatch": "11.0.10"
+    }
   }
 }
