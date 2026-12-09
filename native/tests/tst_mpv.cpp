@@ -128,6 +128,39 @@ private slots:
         QVERIFY(ended.isEmpty());
     }
 
+    // The web UI reaches command() and setOption() over the web channel. libmpv also runs
+    // programs, writes files and opens command sockets; none of that may be reachable.
+    void onlyPlaybackIsReachable() {
+        MpvController mpv;
+        QVERIFY(mpv.available());
+        QTemporaryDir dir;
+        const QString ran = dir.filePath(QStringLiteral("ran"));
+        const QString socket = dir.filePath(QStringLiteral("ipc"));
+        const QString shot = dir.filePath(QStringLiteral("shot.png"));
+        QTest::ignoreMessage(QtWarningMsg, "Refusing mpv command run");
+        mpv.command({QStringLiteral("run"), QStringLiteral("/bin/sh"), QStringLiteral("-c"),
+                     QStringLiteral("touch \"$0\""), ran});
+        QTest::ignoreMessage(QtWarningMsg, "Refusing mpv command subprocess");
+        mpv.command({QStringLiteral("subprocess"), QStringLiteral("touch"), ran});
+        QTest::ignoreMessage(QtWarningMsg, "Refusing mpv command screenshot-to-file");
+        mpv.command({QStringLiteral("screenshot-to-file"), shot});
+        QTest::ignoreMessage(QtWarningMsg, "Refusing to set mpv property input-ipc-server");
+        mpv.setOption(QStringLiteral("input-ipc-server"), socket);
+        // A playback command with options appended past the ones the UI uses.
+        QTest::ignoreMessage(QtWarningMsg, "Refusing mpv command loadfile");
+        mpv.command({QStringLiteral("loadfile"), kSample, QStringLiteral("replace"), QStringLiteral("-1"),
+                     QStringLiteral("input-ipc-server=") + socket});
+        // What the UI does use still works, after everything above was handled.
+        mpv.setOption(QStringLiteral("pause"), true);
+        QVERIFY(support::waitFor([&] { return mpv.getProperty(QStringLiteral("pause")).toBool(); }));
+        QTest::qWait(500);
+        QVERIFY(!QFile::exists(ran));
+        QVERIFY(!QFile::exists(socket));
+        QVERIFY(!QFile::exists(shot));
+        QVERIFY(mpv.getProperty(QStringLiteral("input-ipc-server")).toString().isEmpty());
+        QVERIFY(mpv.getProperty(QStringLiteral("idle-active")).toBool());
+    }
+
     void invalidOptionIsIgnored() {
         options("no-such-option=1,loop-file=inf");
         QTest::ignoreMessage(QtWarningMsg, "Ignoring invalid mpv option no-such-option=1");
