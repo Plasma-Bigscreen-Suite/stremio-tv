@@ -120,8 +120,15 @@ Window {
             onTriggered: web.reload()
         }
 
-        // Never navigate away from the UI (e.g. a stray link); open nothing.
+        // Never navigate away from the UI (e.g. a stray link); open nothing. The main frame
+        // holds the web channel, so it only ever shows the UI page; subframes (trailers) are
+        // left alone.
         onNewWindowRequested: request => request.action = WebEngineNewWindowRequest.IgnoreRequest
+        onNavigationRequested: request => {
+            const page = url => url.toString().replace(/[?#].*$/, "")
+            if (request.isMainFrame && page(request.url) !== page(shell.uiUrl))
+                request.action = WebEngineNavigationRequest.IgnoreRequest
+        }
         onFeaturePermissionRequested: (origin, feature) => web.grantFeaturePermission(origin, feature, false)
         onJavaScriptConsoleMessage: (level, message, line, source) => {
             if (shell.testMode || level >= WebEngineView.WarningMessageLevel)
