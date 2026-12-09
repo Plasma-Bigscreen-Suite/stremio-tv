@@ -41,9 +41,11 @@ public:
     bool available() const { return core_ && core_->handle; }
     std::shared_ptr<MpvCore> core() const { return core_; }
 
-    // e.g. command(["loadfile", url, "replace"])
+    // e.g. command(["loadfile", url, "replace"]). Only the playback commands the UI uses
+    // (loadfile, seek, stop, sub-add); anything else is refused with a warning.
     Q_INVOKABLE void command(const QStringList &args);
-    // Set an mpv property/option at runtime (bool, number or string).
+    // Set an mpv property/option at runtime (bool, number or string). Only the playback
+    // properties the UI uses; anything else is refused with a warning.
     Q_INVOKABLE void setOption(const QString &name, const QVariant &value);
     Q_INVOKABLE QVariant getProperty(const QString &name) const;
     // Several properties in one round trip (stats overlay); unavailable

@@ -58,14 +58,14 @@ private slots:
         QVERIFY(mpv.available());
         mpv.setOption(QStringLiteral("mute"), true);
         mpv.setOption(QStringLiteral("volume"), 70);
+        QVERIFY(support::waitFor([&] { return mpv.getProperty(QStringLiteral("volume")).toDouble() == 70.0; }));
         mpv.setOption(QStringLiteral("speed"), 1.5);
-        mpv.setOption(QStringLiteral("loop-file"), QStringLiteral("inf"));
-        mpv.setOption(QStringLiteral("volume-max"), QVariant::fromValue<qlonglong>(150));
-        QVERIFY(support::waitFor([&] { return mpv.getProperty(QStringLiteral("loop-file")).toString() == QLatin1String("inf"); }));
+        mpv.setOption(QStringLiteral("audio-spdif"), QStringLiteral("ac3"));
+        mpv.setOption(QStringLiteral("volume"), QVariant::fromValue<qlonglong>(80));
+        QVERIFY(support::waitFor([&] { return mpv.getProperty(QStringLiteral("volume")).toDouble() == 80.0; }));
         QCOMPARE(mpv.getProperty(QStringLiteral("mute")).toBool(), true);
-        QCOMPARE(mpv.getProperty(QStringLiteral("volume")).toDouble(), 70.0);
         QCOMPARE(mpv.getProperty(QStringLiteral("speed")).toDouble(), 1.5);
-        QCOMPARE(mpv.getProperty(QStringLiteral("volume-max")).toDouble(), 150.0);
+        QCOMPARE(mpv.getProperty(QStringLiteral("audio-spdif")).toString(), QStringLiteral("ac3"));
         QVERIFY(!mpv.getProperty(QStringLiteral("no-such-property")).isValid());
         const auto some = mpv.getProperties({QStringLiteral("speed"), QStringLiteral("no-such-property"), QStringLiteral("mute")});
         QCOMPARE(some.keys(), (QStringList{QStringLiteral("mute"), QStringLiteral("speed")}));
@@ -120,7 +120,9 @@ private slots:
 
         mpv.command({QStringLiteral("loadfile"), kSample});
         QVERIFY(loaded.wait(10000));
-        mpv.command({QStringLiteral("quit")});
+        // Not a command the UI may send: straight to libmpv.
+        const char *quit[] = {"quit", nullptr};
+        QVERIFY(mpv_command_async(mpv.core()->handle, 0, quit) >= 0);
         end = waitForEnd(ended);
         QCOMPARE(end.reason, QStringLiteral("quit"));
         // After the shutdown event the controller takes no more events.
