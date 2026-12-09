@@ -390,6 +390,16 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   await check('app still running', !appExited);
   await check('no uncaught page errors', pageErrors.length === 0, pageErrors.join(' | '));
 
+  // ---- The page never leaves the UI: whatever it shows gets the web channel (mpv, the
+  // bridge, Home Assistant) ----
+  const uiUrl = await page.evaluate(() => location.href);
+  await page.evaluate((u) => { location.href = u; }, `${mockAddon.BASE}/manifest.json`);
+  await page.waitForTimeout(1500);
+  const after = await page.evaluate(() => ({ url: location.href, router: !!window.stremioTV?.router }))
+    .catch((e) => ({ url: `evaluate failed: ${e.message}`, router: false }));
+  await check('a main-frame navigation away from the UI is refused', after.url === uiUrl && after.router,
+    `${after.url} (UI: ${uiUrl})`);
+
   // ---- The user's way out: Back on Home, then Exit ----
   // A clean exit runs every destructor (the video renderer's included) and tells Home
   // Assistant the app went offline before the connection closes.
