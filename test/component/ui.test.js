@@ -182,6 +182,14 @@ flow('remote-control UI flow', async ({ check, cleanup }) => {
   await page.waitForTimeout(700);
   await check('a key closes the full-screen trailer', (await page.locator('.trailer-stage').count()) === 0);
   await check('the key that closes it does not move focus', (await focusedText()) === 'Trailer', await focusedText());
+  await key('Enter');
+  await page.waitForTimeout(800);
+  await check('the Trailer button plays it again', (await page.locator('.trailer-stage.on').count()) === 1);
+  await holdKey('Escape');
+  await page.waitForTimeout(400);
+  await check('a held Back closes the full-screen trailer', (await page.locator('.trailer-stage').count()) === 0);
+  await check('a held Back on the trailer stays on Home, with no exit prompt',
+    (await focusedText()) === 'Trailer' && (await page.locator('.modal-backdrop').count()) === 0, await focusedText());
   await key('ArrowDown');
   await key('ArrowRight');
   await check('moving on stops the trailer', (await page.locator('.hero-trailer.on').count()) === 0);
@@ -393,6 +401,12 @@ flow('remote-control UI flow', async ({ check, cleanup }) => {
   await page.waitForTimeout(1000);
   const t1 = await page.evaluate(() => document.querySelector('#player-root video').currentTime);
   await check('ArrowRight seeks forward ~20s', t1 > t0 + 15, `${t0.toFixed(1)} -> ${t1.toFixed(1)}`);
+  const playerHas = (c) => page.evaluate((cls) => document.getElementById('player-root').classList.contains(cls), c);
+  await key('ArrowLeft');
+  await check('ArrowLeft scrubs in seek mode', await playerHas('show-seek'));
+  await holdKey('Escape');
+  await check('a held Back in seek mode ends the scrub', !(await playerHas('show-seek')));
+  await check('a held Back in seek mode stays in the player', !(await playerHas('hidden')));
 
   // Down reveals controls; buttons navigable
   await key('ArrowDown');
@@ -416,6 +430,12 @@ flow('remote-control UI flow', async ({ check, cleanup }) => {
     return [...v.textTracks].some((t) => t.mode === 'showing');
   }));
 
+  // The mouse's Back button does what Back does: here, hide the controls
+  await check('the mouse Back button in the player is not left to the page history', await mouseUp(3));
+  await page.waitForTimeout(300);
+  await check('the mouse Back button hides the player controls, as Back does',
+    !(await playerHas('show-controls')) && !(await playerHas('hidden')));
+  await key('ArrowDown');
   // Back hides controls, then exits the player; a held Back only hides them
   await holdKey('Escape');
   await check('Back hides controls', !(await page.evaluate(() => document.getElementById('player-root').classList.contains('show-controls'))));

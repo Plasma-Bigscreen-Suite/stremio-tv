@@ -61,7 +61,7 @@ class CdpPage {
     // A dead connection (the app or its web process went away) fails what
     // is waiting on it instead of leaving it waiting for ever.
     ws.onclose = () => this.close(new Error('DevTools connection closed'));
-    this.keyboard = { press: (key) => this.press(key) };
+    this.keyboard = { press: (key) => this.press(key), hold: (key) => this.hold(key) };
   }
 
   send(method, params = {}) {
@@ -78,6 +78,10 @@ class CdpPage {
   on(method, handler) {
     if (!this.eventHandlers.has(method)) this.eventHandlers.set(method, []);
     this.eventHandlers.get(method).push(handler);
+  }
+  off(method, handler) {
+    const handlers = this.eventHandlers.get(method) || [];
+    if (handlers.includes(handler)) handlers.splice(handlers.indexOf(handler), 1);
   }
 
   async evaluate(fn, arg) {
@@ -97,6 +101,28 @@ class CdpPage {
       ? { type: 'keyDown', text: def.text, unmodifiedText: def.text, ...base }
       : { type: 'rawKeyDown', ...base });
     await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  }
+
+  // A held key: a keydown, a second one marked autoRepeat (the page sees
+  // event.repeat, as for a key a remote repeats while held), then the keyup.
+  async hold(key) {
+    const def = KEYS[key];
+    if (!def) throw new Error(`unknown key ${key}`);
+    const base = { key, code: def.code, windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode };
+    const down = def.text ? { type: 'keyDown', text: def.text, unmodifiedText: def.text, ...base } : { type: 'rawKeyDown', ...base };
+    await this.send('Input.dispatchKeyEvent', down);
+    await this.waitForTimeout(150);
+    await this.send('Input.dispatchKeyEvent', { ...down, autoRepeat: true });
+    await this.waitForTimeout(150);
+    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+  }
+
+  // A press and release of the mouse's Back button (DOM button 3), injected
+  // by DevTools into the page's input, not through Qt's.
+  async mouseBack(x = 960, y = 1000) {
+    const event = { x, y, button: 'back', clickCount: 1 };
+    await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', buttons: 8, ...event });
+    await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', buttons: 0, ...event });
   }
 
   waitForTimeout(ms) { return new Promise((r) => setTimeout(r, ms)); }
