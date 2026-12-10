@@ -15,6 +15,18 @@ const char *const kObserved[] = {
 // High-frequency properties: forwarded at most every 250 ms.
 const QSet<QString> kThrottled = { "time-pos", "demuxer-cache-time" };
 
+// What the web UI may do over the web channel: play. libmpv can also start programs (run,
+// subprocess), write files and open a command socket (input-ipc-server), none of which the
+// page may reach. Commands map to the most arguments they take after their name; loadfile's
+// stop at its flags, so no per-file options ride along.
+const QHash<QString, int> kCommands = {
+    { "loadfile", 2 }, { "seek", 2 }, { "stop", 0 }, { "sub-add", 4 },
+};
+const QSet<QString> kSettable = {
+    "pause", "speed", "aid", "sid", "sub-scale", "mute", "volume",
+    "audio-device", "audio-spdif", "audio-spdif-pause-bursts",
+};
+
 void wakeup(void *ctx) {
     auto *core = static_cast<MpvCore *>(ctx);
     std::lock_guard<std::mutex> lock(core->mutex);
@@ -141,6 +153,11 @@ MpvController::~MpvController() {
 
 void MpvController::command(const QStringList &args) {
     if (!available() || args.isEmpty()) return;
+    const auto allowed = kCommands.constFind(args.first());
+    if (allowed == kCommands.cend() || args.size() - 1 > *allowed) {
+        qWarning().noquote() << "Refusing mpv command" << args.first();
+        return;
+    }
     std::vector<QByteArray> storage;
     storage.reserve(args.size());
     std::vector<const char *> argv;
@@ -154,6 +171,10 @@ void MpvController::command(const QStringList &args) {
 
 void MpvController::setOption(const QString &name, const QVariant &value) {
     if (!available()) return;
+    if (!kSettable.contains(name)) {
+        qWarning().noquote() << "Refusing to set mpv property" << name;
+        return;
+    }
     const QByteArray key = name.toUtf8();
     switch (value.typeId()) {
     case QMetaType::Bool: {
