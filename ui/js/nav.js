@@ -242,6 +242,8 @@ function onKeyDown(e) {
   }
   if (BACK_KEYS.includes(key)) {
     e.preventDefault();
+    // Back auto-repeats too: a held press goes back one screen, not several.
+    if (e.repeat) return;
     if (backHandler) backHandler();
   }
 }
@@ -249,6 +251,13 @@ function onKeyDown(e) {
 export const Nav = {
   init() {
     window.addEventListener('keydown', onKeyDown);
+    // The mouse's Back button (button 3) goes back as the remote's does,
+    // through the same path, instead of through the page history.
+    window.addEventListener('mouseup', (e) => {
+      if (e.button !== 3) return;
+      e.preventDefault();
+      onKeyDown(new KeyboardEvent('keydown', { key: 'BrowserBack' }));
+    });
     // Keep focus alive: if the focused node disappears, refocus something.
     const mo = new MutationObserver(() => {
       const cur = document.activeElement;

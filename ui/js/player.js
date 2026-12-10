@@ -571,7 +571,8 @@ function makeKeyHandler(s) {
     if (!session) return false;
     const k = e.key;
     // Held OK auto-repeats on remotes; it must not machine-gun pause/play.
-    if (e.repeat && Nav.isEnterKey(k)) return true;
+    // Nor may a held Back hide the controls and then leave the player.
+    if (e.repeat && (Nav.isEnterKey(k) || Nav.isBackKey(k))) return true;
 
     // Media keys work regardless of overlay/modal state.
     if (k === 'MediaPlayPause' || k === 'MediaPlay' || k === 'MediaPause') { s.togglePlay(); return true; }
