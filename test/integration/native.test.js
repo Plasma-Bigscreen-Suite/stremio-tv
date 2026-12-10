@@ -209,12 +209,15 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   await page.evaluate(() => {
     window.__mouseUps = [];
     window.addEventListener('mouseup', (e) => window.__mouseUps.push({ button: e.button, prevented: e.defaultPrevented }));
+    window.__repeats = [];
+    window.addEventListener('keydown', (e) => { if (e.repeat) window.__repeats.push(e.key); }, true);
   });
   await page.evaluate(() => document.querySelector('.meta-card').focus());
   await key('Enter');
   await page.waitForSelector('.detail-title', { timeout: 10000 });
   await page.keyboard.hold('Escape');
   await page.waitForTimeout(500);
+  await check('the page sees the held key repeat', (await page.evaluate(() => window.__repeats)).includes('Escape'));
   await check('a held Back leaves one screen', (await onHome()) && (await page.count('.detail-title')) === 0);
   await check('a held Back does not go on to the exit prompt', (await page.count('.modal-backdrop')) === 0);
   await key('Enter');
