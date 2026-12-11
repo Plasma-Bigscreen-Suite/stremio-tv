@@ -204,6 +204,33 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   await check('ArrowRight moves focus', before !== (await focusedText()));
   await key('ArrowLeft');
 
+  // ---- Back acts once per press; the mouse's Back button is Back ----
+  const onHome = () => page.evaluate(() => window.stremioTV.router.current() === 'home');
+  await page.evaluate(() => {
+    window.__mouseUps = [];
+    window.addEventListener('mouseup', (e) => window.__mouseUps.push({ button: e.button, prevented: e.defaultPrevented }));
+    window.__repeats = [];
+    window.addEventListener('keydown', (e) => { if (e.repeat) window.__repeats.push(e.key); }, true);
+  });
+  await page.evaluate(() => document.querySelector('.meta-card').focus());
+  await key('Enter');
+  await page.waitForSelector('.detail-title', { timeout: 10000 });
+  await page.keyboard.hold('Escape');
+  await page.waitForTimeout(500);
+  await check('the page sees the held key repeat', (await page.evaluate(() => window.__repeats)).includes('Escape'));
+  await check('a held Back leaves one screen', (await onHome()) && (await page.count('.detail-title')) === 0);
+  await check('a held Back does not go on to the exit prompt', (await page.count('.modal-backdrop')) === 0);
+  await key('Enter');
+  await page.waitForSelector('.detail-title', { timeout: 10000 });
+  const uiPage = await page.evaluate(() => location.href);
+  await page.mouseBack();
+  await page.waitForTimeout(500);
+  const mouseUp = await page.evaluate(() => window.__mouseUps.pop());
+  await check('the page gets the mouse Back button as button 3 and prevents its default',
+    mouseUp?.button === 3 && mouseUp.prevented, JSON.stringify(mouseUp));
+  await check('the mouse Back button leaves one screen', (await onHome()) && (await page.count('.detail-title')) === 0);
+  await check('the mouse Back button stays on the UI page', (await page.evaluate(() => location.href)) === uiPage);
+
   // ---- Detail -> streams -> play via mpv ----
   await page.evaluate(() => document.querySelector('.meta-card').focus());
   await key('Enter');
@@ -253,14 +280,22 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   await check('OK on Play resumes', await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 3000 }));
   await check('resuming reopens the audio output', await waitFor(async () => (await mpvGet('current-ao')) === 'pulse', { timeout: 5000 }),
     `current-ao=${await mpvGet('current-ao')}`);
-  await key('Escape');
+  await page.keyboard.hold('Escape');
   await page.waitForTimeout(300);
+  await check('a held Back hides the controls', !(await playerClass('show-controls')));
+  await check('a held Back stays in the player', !(await playerClass('hidden')));
 
   // ---- Seek ----
   const t0 = await mpvGet('time-pos');
   await key('ArrowRight', 2, 200);
   const sought = await waitFor(async () => (await mpvGet('time-pos')) > t0 + 12, { timeout: 5000 });
   await check('ArrowRight seeks mpv forward', !!sought, `${t0?.toFixed(1)} -> ${(await mpvGet('time-pos'))?.toFixed(1)}`);
+  await key('ArrowLeft');
+  await check('ArrowLeft scrubs in seek mode', await playerClass('show-seek'));
+  await page.keyboard.hold('Escape');
+  await page.waitForTimeout(300);
+  await check('a held Back in seek mode ends the scrub', !(await playerClass('show-seek')));
+  await check('a held Back in seek mode stays in the player', !(await playerClass('hidden')));
 
   // ---- Subtitles: addon subtitle loaded by mpv ----
   await key('ArrowDown');
@@ -290,6 +325,11 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   await check('audio menu lists the track and output path', /Output:/.test(audioText) || /No audio/.test(audioText), audioText.slice(0, 120));
   await shot('05-audio-menu');
   await key('Escape');
+  await page.mouseBack();
+  await page.waitForTimeout(300);
+  await check('the mouse Back button hides the player controls, as Back does',
+    !(await playerClass('show-controls')) && !(await playerClass('hidden')));
+  await key('ArrowDown');
 
   // ---- Back exits; mpv stops; progress saved ----
   await key('Escape');
@@ -323,6 +363,39 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   await check('Resume seeks to saved position', !!resumed, `time-pos=${(await mpvGet('time-pos'))?.toFixed(1)}`);
   await key('Escape');
   await page.waitForTimeout(500);
+
+  // ---- A held Back closes the full-screen trailer and goes no further ----
+  // DevTools answers the trailer host with a stand-in for YouTube's player that reports
+  // "playing"; previews stay off meanwhile so only the Trailer button plays.
+  const previews = await page.evaluate(() => window.stremioTV.Storage.getSettings().trailerPreviews);
+  await page.evaluate(() => window.stremioTV.Storage.setSettings({ trailerPreviews: 'off' }));
+  const fakePlayer = `<body style="background:#246"><script>
+    addEventListener('message', (e) => {
+      if (JSON.parse(e.data).event !== 'listening') return;
+      parent.postMessage(JSON.stringify(location.pathname.includes('/mockBroken')
+        ? { event: 'onError', info: 150 } : { event: 'infoDelivery', info: { playerState: 1, currentTime: 0 } }), '*');
+    });
+  </script></body>`;
+  const answerTrailer = (e) => page.send('Fetch.fulfillRequest', { requestId: e.requestId, responseCode: 200,
+    responseHeaders: [{ name: 'Content-Type', value: 'text/html' }],
+    body: Buffer.from(fakePlayer).toString('base64') }).catch(() => {});
+  page.on('Fetch.requestPaused', answerTrailer);
+  await page.send('Fetch.enable', { patterns: [{ urlPattern: `https://${EMBED_HOST}/embed/*`, requestStage: 'Request' }] });
+  await page.evaluate(() => window.stremioTV.router.show('home'));
+  await page.waitForSelector('.hero-trailer-btn:not([hidden])', { timeout: 10000 });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => document.querySelector('.hero-trailer-btn').focus());
+  await key('Enter');
+  await check('the hero Trailer button plays the trailer full screen',
+    !!(await waitFor(() => page.count('.trailer-stage.on'), { timeout: 10000 })));
+  await page.keyboard.hold('Escape');
+  await page.waitForTimeout(800);
+  await check('a held Back closes the full-screen trailer', (await page.count('.trailer-stage')) === 0);
+  await check('a held Back on the trailer stays on Home, with no exit prompt',
+    (await onHome()) && (await page.count('.modal-backdrop')) === 0);
+  await page.send('Fetch.disable');
+  page.off('Fetch.requestPaused', answerTrailer);
+  await page.evaluate((v) => window.stremioTV.Storage.setSettings({ trailerPreviews: v }), previews);
 
   // ---- Settings: native audio options ----
   await page.evaluate(() => document.querySelector('[data-screen="settings"]').focus());

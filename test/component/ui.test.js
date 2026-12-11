@@ -26,6 +26,15 @@ flow('remote-control UI flow', async ({ check, cleanup }) => {
   const key = async (k, times = 1, delay = 120) => {
     for (let i = 0; i < times; i++) { await page.keyboard.press(k); await page.waitForTimeout(delay); }
   };
+  // A held key: the second keydown carries repeat, as a remote's auto-repeat does.
+  const holdKey = async (k) => {
+    await page.keyboard.down(k);
+    await page.waitForTimeout(150);
+    await page.keyboard.down(k);
+    await page.waitForTimeout(150);
+    await page.keyboard.up(k);
+    await page.waitForTimeout(300);
+  };
   const focusedText = () => page.evaluate(() => document.activeElement?.textContent?.trim().slice(0, 60) || '');
   const focusedClass = () => page.evaluate(() => document.activeElement?.className || '');
 
@@ -173,6 +182,14 @@ flow('remote-control UI flow', async ({ check, cleanup }) => {
   await page.waitForTimeout(700);
   await check('a key closes the full-screen trailer', (await page.locator('.trailer-stage').count()) === 0);
   await check('the key that closes it does not move focus', (await focusedText()) === 'Trailer', await focusedText());
+  await key('Enter');
+  await page.waitForTimeout(800);
+  await check('the Trailer button plays it again', (await page.locator('.trailer-stage.on').count()) === 1);
+  await holdKey('Escape');
+  await page.waitForTimeout(400);
+  await check('a held Back closes the full-screen trailer', (await page.locator('.trailer-stage').count()) === 0);
+  await check('a held Back on the trailer stays on Home, with no exit prompt',
+    (await focusedText()) === 'Trailer' && (await page.locator('.modal-backdrop').count()) === 0, await focusedText());
   await key('ArrowDown');
   await key('ArrowRight');
   await check('moving on stops the trailer', (await page.locator('.hero-trailer.on').count()) === 0);
@@ -230,6 +247,26 @@ flow('remote-control UI flow', async ({ check, cleanup }) => {
   await key('Escape');
   await page.waitForTimeout(300);
   await check('Back returns to the hero button', (await focusedClass()).includes('hero-details'), await focusedText());
+  // A held Back goes back once, not on to the exit prompt on Home.
+  await key('Enter');
+  await page.waitForSelector('.detail-title', { timeout: 10000 });
+  await holdKey('Escape');
+  await check('a held Back goes back one screen', (await focusedClass()).includes('hero-details'), await focusedText());
+  await check('a held Back does not go on to the exit prompt', (await page.locator('.modal-backdrop').count()) === 0);
+  // The mouse's Back button goes back like the remote's, not through the page history.
+  await key('Enter');
+  await page.waitForSelector('.detail-title', { timeout: 10000 });
+  const mouseUp = (button) => page.evaluate((b) => {
+    const e = new MouseEvent('mouseup', { button: b, bubbles: true, cancelable: true });
+    document.activeElement.dispatchEvent(e);
+    return e.defaultPrevented;
+  }, button);
+  await check('other mouse buttons are left alone', !(await mouseUp(0)));
+  await page.waitForTimeout(300);
+  await check('other mouse buttons do not go back', (await page.locator('.detail-title').count()) > 0);
+  await check('the mouse Back button is not left to the page history', await mouseUp(3));
+  await page.waitForTimeout(300);
+  await check('the mouse Back button goes back one screen', (await focusedClass()).includes('hero-details'), await focusedText());
   await key('ArrowDown');
   await check('Down from the hero returns to the card it shows', (await focusedText()).includes('Mock Movie 2'), await focusedText());
   await key('ArrowLeft');
@@ -364,6 +401,12 @@ flow('remote-control UI flow', async ({ check, cleanup }) => {
   await page.waitForTimeout(1000);
   const t1 = await page.evaluate(() => document.querySelector('#player-root video').currentTime);
   await check('ArrowRight seeks forward ~20s', t1 > t0 + 15, `${t0.toFixed(1)} -> ${t1.toFixed(1)}`);
+  const playerHas = (c) => page.evaluate((cls) => document.getElementById('player-root').classList.contains(cls), c);
+  await key('ArrowLeft');
+  await check('ArrowLeft scrubs in seek mode', await playerHas('show-seek'));
+  await holdKey('Escape');
+  await check('a held Back in seek mode ends the scrub', !(await playerHas('show-seek')));
+  await check('a held Back in seek mode stays in the player', !(await playerHas('hidden')));
 
   // Down reveals controls; buttons navigable
   await key('ArrowDown');
@@ -387,9 +430,16 @@ flow('remote-control UI flow', async ({ check, cleanup }) => {
     return [...v.textTracks].some((t) => t.mode === 'showing');
   }));
 
-  // Back hides controls, then exits the player
-  await key('Escape');
+  // The mouse's Back button does what Back does: here, hide the controls
+  await check('the mouse Back button in the player is not left to the page history', await mouseUp(3));
+  await page.waitForTimeout(300);
+  await check('the mouse Back button hides the player controls, as Back does',
+    !(await playerHas('show-controls')) && !(await playerHas('hidden')));
+  await key('ArrowDown');
+  // Back hides controls, then exits the player; a held Back only hides them
+  await holdKey('Escape');
   await check('Back hides controls', !(await page.evaluate(() => document.getElementById('player-root').classList.contains('show-controls'))));
+  await check('a held Back stays in the player', !(await page.evaluate(() => document.getElementById('player-root').classList.contains('hidden'))));
   await key('Escape');
   await page.waitForTimeout(400);
   await check('Back exits player', await page.evaluate(() => document.getElementById('player-root').classList.contains('hidden')));
