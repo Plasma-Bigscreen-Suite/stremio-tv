@@ -1071,6 +1071,24 @@ html.native-video-playing #screens { visibility: hidden; }
 .addon-line .li-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
 .addon-line .btn { height: 52px; padding: 0 var(--sp-5); font-size: 20px; }
 
+/* Settings → Home catalogs */
+.home-row-item { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2); }
+.home-row-main {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  flex: 1;
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+}
+.home-row-main .setting-text { flex: 1; min-width: 0; }
+.home-row-main:focus { outline: none; background: var(--text); color: var(--on-focus); }
+.home-row-main:focus .li-sub { color: rgba(10, 11, 16, .68); }
+.home-row-main:focus .toggle-pill:not(.on) { background: rgba(10, 11, 16, .12); color: var(--on-focus); }
+.btn.icon-btn { width: 60px; padding: 0; justify-content: center; }
+.btn.icon-btn:disabled { opacity: .3; }
+
 /* Settings → Home Assistant */
 .screen-intro { max-width: 1240px; color: var(--text-dim); font-size: 21px; margin: calc(-1 * var(--sp-4)) 0 var(--sp-6); }
 .toggle-pill {

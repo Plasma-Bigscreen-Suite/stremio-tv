@@ -39,6 +39,11 @@ remote: arrow keys, OK, and Back are all you need.
 - **Home in three lanes** — the focused row slides to the middle of the screen with the one above
   still in view; on the first row (Continue Watching) the title card is back above it. Focused
   posters grow with a short animation, on Home and Discover alike.
+- **Home catalogs** — choose which rows appear on Home and in what order: **Continue Watching**,
+  the genre rows and every catalog from your addons (**Settings → Home catalogs**). With nothing
+  chosen, Home keeps the old order (Continue Watching, the first eight catalogs, then the genre
+  rows); a chosen row list is shown in full. Turning a catalog off also turns off the genre rows
+  it provides.
 - **Trailers** — rest on a title on Home for a few seconds and its trailer plays behind the title
   card (on lower rows the rows slide down to make room, and back when you move on). A **Trailer**
   button in the title card plays it full screen; any key returns. In Discover, **OK** on a title

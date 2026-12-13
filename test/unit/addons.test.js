@@ -96,6 +96,21 @@ test('catalogs: extras in both manifest styles decide what can be browsed and se
   assert.deepEqual(genreOptions(bare), []);
 });
 
+test('a catalog key names its addon, type and id, and parses back', async () => {
+  const { catalogKey, parseCatalogKey } = await load();
+  const addonA = addon('org.example', {});
+  const addonB = addon('org.example.other', {});
+  const key = catalogKey(addonA, { type: 'series', id: 'top:list' });
+  assert.equal(key, 'catalog:org.example:series:top%3Alist');
+  assert.deepEqual(parseCatalogKey(key), { addonId: 'org.example', type: 'series', id: 'top:list' });
+  // the same catalog on another addon is another row
+  assert.notEqual(catalogKey(addonA, { type: 'movie', id: 'top' }), catalogKey(addonB, { type: 'movie', id: 'top' }));
+  // not a catalog key, or not one we can read
+  for (const bad of [null, '', 'builtin:continue-watching', 'catalog:a:b', 'catalog:a:b:c:d', 'catalog:a:b:%', 'catalog::b:c']) {
+    assert.equal(parseCatalogKey(bad), null, String(bad));
+  }
+});
+
 test('a catalog request carries its extras in the path', async () => {
   const { getCatalog } = await load();
   const a = addon('a', {});
