@@ -10,15 +10,14 @@
 
 import { el, metaCard, toast, titleArt, factsRow, nextEpisodeLine } from '../ui.js';
 import { Storage } from '../storage.js';
-import { browsableCatalogs, getCatalog, catalogRequiredExtra, catalogSupportsExtra, genreOptions } from '../addons.js';
+import { getCatalog, catalogRequiredExtra, genreOptions } from '../addons.js';
+import { CONTINUE_WATCHING, homeRows, chosenHomeRowKeys } from '../home-rows.js';
 import { playFlow, resumeFlow, resumesSavedStream } from '../streams.js';
 import { Nav } from '../nav.js';
 import { icon, iconSvg } from '../icons.js';
 import { backdropUrl, logoUrl, cachedMeta, preload, imdbId, nextEpisodeText, trailerIds } from '../art.js';
 import { trailerPreviews, playTrailer } from '../trailer.js';
 
-const ROW_LIMIT = 8; // catalog rows on home; full browsing lives in Discover
-const GENRE_ROWS = ['Drama', 'Comedy', 'Action', 'Thriller', 'Sci-Fi']; // when the catalog offers them
 const HERO_DEBOUNCE_MS = 250;
 const FADE_MS = 180;
 const LOGO_WAIT_MS = 800;
@@ -219,8 +218,9 @@ export async function render({ router }) {
     return el('section', { class: 'row-section' }, title, row);
   }
 
-  const cw = Storage.continueWatching();
-  if (cw.length) {
+  function continueWatchingSection() {
+    const cw = Storage.continueWatching();
+    if (!cw.length) return null;
     const row = el('div', { class: 'meta-row' });
     cw.slice(0, 20).forEach((entry) => {
       const progress = entry.duration ? entry.time / entry.duration : 0;
@@ -256,32 +256,41 @@ export async function render({ router }) {
       }
       row.append(card);
     });
-    rows.append(section(el('h2', { class: 'row-title', text: 'Continue Watching' }), row));
+    return section(el('h2', { class: 'row-title', text: 'Continue Watching' }), row);
   }
 
   // Catalogs that need a genre (Cinemeta's "New" by year) open on their
   // first option, the newest year.
-  const specs = [];
-  for (const { addon, catalog } of browsableCatalogs()) {
+  function catalogSpec({ addon, catalog }) {
     const needsGenre = catalogRequiredExtra(catalog).includes('genre');
     const genre = needsGenre ? genreOptions(catalog)[0] : undefined;
-    if (needsGenre && !genre) continue;
-    specs.push({ addon, catalog, genre, title: catalog.name || catalog.id,
-      sub: [catalog.type, genre, addon.manifest.name].filter(Boolean).join(' · ') });
-  }
-  specs.splice(ROW_LIMIT);
-  // Genre rows come from the first movie catalog that can filter by genre.
-  const byGenre = browsableCatalogs().find(({ catalog }) => catalog.type === 'movie'
-    && catalogSupportsExtra(catalog, 'genre') && !catalogRequiredExtra(catalog).length);
-  if (byGenre) {
-    const offered = genreOptions(byGenre.catalog);
-    for (const genre of GENRE_ROWS.filter((g) => offered.includes(g))) {
-      specs.push({ ...byGenre, genre, title: genre, sub: `${byGenre.catalog.type} · ${byGenre.addon.manifest.name}` });
-    }
+    if (needsGenre && !genre) return null;
+    return { addon, catalog, genre, title: catalog.name || catalog.id,
+      sub: [catalog.type, genre, addon.manifest.name].filter(Boolean).join(' · ') };
   }
 
-  if (!specs.length && !cw.length) {
-    rows.append(el('div', { class: 'empty-note', text: 'No catalogs yet. Go to Add-ons (left menu) and install Cinemeta or your AIOStreams addon.' }));
+  // The rows chosen in Settings → Home catalogs, in that order. With no choice
+  // stored, home-rows.js keeps the old shape (Continue Watching, first eight).
+  const specs = [];
+  let hasContinueWatching = false;
+  for (const row of homeRows()) {
+    if (row.key === CONTINUE_WATCHING) {
+      const sec = continueWatchingSection();
+      if (sec) { rows.append(sec); hasContinueWatching = true; }
+      continue;
+    }
+    if (row.kind === 'genre') {
+      specs.push({ addon: row.addon, catalog: row.catalog, genre: row.genre, title: row.title, sub: row.sub });
+      continue;
+    }
+    const spec = catalogSpec(row);
+    if (spec) specs.push(spec);
+  }
+
+  if (!specs.length && !hasContinueWatching) {
+    rows.append(el('div', { class: 'empty-note', text: chosenHomeRowKeys()
+      ? 'Nothing to show. Choose rows in Settings → Home catalogs, or start watching something.'
+      : 'No catalogs yet. Go to Add-ons (left menu) and install Cinemeta or your AIOStreams addon.' }));
   }
 
   for (const { addon, catalog, genre, title: name, sub } of specs) {

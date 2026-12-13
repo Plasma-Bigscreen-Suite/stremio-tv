@@ -111,6 +111,9 @@ export const DEFAULT_SETTINGS = {
   subtitleSize: 100,       // percent
   subtitleLang: 'eng',
   trailerPreviews: 'sound', // resting on a title plays its trailer: sound | muted | off
+  // Rows on Home, in order: built-in rows and addon catalogs (see home-rows.js).
+  // Empty means nobody has chosen yet, so Home keeps its default order.
+  homeRows: [],
   // Native (libmpv) shell only:
   audioDevice: 'auto',     // mpv audio-device, e.g. alsa/hdmi:CARD=PCH,DEV=0
   audioPassthrough: '',    // mpv audio-spdif codec list; '' = decode to PCM

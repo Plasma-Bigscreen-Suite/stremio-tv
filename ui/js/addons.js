@@ -160,6 +160,27 @@ export function genreOptions(catalog) {
   return [];
 }
 
+// A catalog's home-row key: the addon's manifest id, the catalog's type and the
+// catalog's id. It stays the same when the addon's URL changes and when an addon
+// is removed and installed again. Each part is percent-encoded, so the colons
+// that separate them can only be separators.
+export function catalogKey(addon, catalog) {
+  return `catalog:${[addon.manifest.id, catalog.type, catalog.id].map((part) => encodeURIComponent(part)).join(':')}`;
+}
+
+// { addonId, type, id } from a catalogKey(), or null for anything else.
+export function parseCatalogKey(key) {
+  if (typeof key !== 'string' || !key.startsWith('catalog:')) return null;
+  const parts = key.slice('catalog:'.length).split(':');
+  if (parts.length !== 3) return null;
+  try {
+    const [addonId, type, id] = parts.map((part) => decodeURIComponent(part));
+    return addonId && type && id ? { addonId, type, id } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getCatalog(addon, type, catalogId, extra = {}) {
   const pairs = Object.entries(extra).filter(([, v]) => v !== undefined && v !== null && v !== '');
   let path = `/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}`;
