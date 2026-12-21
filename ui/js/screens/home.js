@@ -312,11 +312,16 @@ export async function render({ router }) {
         + 'Check the connection, or choose other rows in Settings → Home catalogs.' }));
     }
     if (!root.isConnected || root.classList.contains('hidden') || root.classList.contains('previewing')) return;
-    const card = document.activeElement?.closest?.('.meta-card');
-    if (!card || !rows.contains(card)) return;
-    // Home opens on its top row: until a key is pressed, focus moves up to a
-    // row that arrives above the one it started on.
+    // Home opens on its top row. Until a key is pressed, focus moves up to a
+    // row that arrives above the one it started on, and in from the rail when
+    // nothing on Home could take it at first (no Continue Watching).
     const top = rows.querySelector('.meta-card');
+    const cur = document.activeElement;
+    const card = cur?.closest?.('.meta-card');
+    if (!card || !rows.contains(card)) {
+      if (!touched && top && !root.contains(cur) && Nav.inTopScope(top)) Nav.focus(top);
+      return;
+    }
     if (!touched && top.closest('.row-section') !== card.closest('.row-section') && Nav.inTopScope(top)) {
       Nav.focus(top);
       return;

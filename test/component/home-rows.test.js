@@ -396,6 +396,29 @@ flow('home rows: the hero, focus and the remote on a reordered Home', async ({ c
     eq(s.titles, ['Continue Watching', 'Cat 2']) && s.focusRow === 'Continue Watching' && cwIds.includes(s.focusId)
     && s.heroId === s.focusId && !s.heroHidden && !s.browsing, JSON.stringify(s));
 
+  // ---- H4b: nothing watched, so nothing on Home can take focus when it opens ----
+  await openHome({ addons: three, homeRows: [ck('c1'), ck('c2')], hold: ['c1', 'c2'] });
+  s = await waitState((x) => x.loading.length === 2);
+  await check('no Continue Watching, catalogs still loading: focus is not on a card', s.focusRow === '', JSON.stringify(s));
+  net.release('c2');
+  net.release('c1');
+  s = await waitState((x) => x.focusRow === 'Cat 1' && !x.heroHidden && x.heroId === x.focusId);
+  await check('when the rows arrive Home takes focus on its top row and the hero describes that card',
+    s.focusRow === 'Cat 1' && s.focusCard === 0 && !s.browsing && !s.heroHidden && s.heroId === s.focusId, JSON.stringify(s));
+  // The rail was chosen with the remote: it keeps focus.
+  await openHome({ addons: three, homeRows: [ck('c1'), ck('c2')], hold: ['c1', 'c2'] });
+  await waitState((x) => x.loading.length === 2);
+  await press('ArrowLeft');
+  await press('ArrowDown');
+  s = await state();
+  const railItem = s.focusScreen;
+  await check('with the catalogs still loading the remote moves on the rail', s.focusInRail && !!railItem, JSON.stringify(s));
+  net.release('c1');
+  net.release('c2');
+  s = await settled();
+  await check('after a key press the arriving rows leave focus on the rail',
+    s.focusInRail && s.focusScreen === railItem && eq(s.titles, ['Cat 1', 'Cat 2']), JSON.stringify(s));
+
   // ---- H5: moving between rows ----
   await openHome({ addons: three, homeRows: middle, library: progress(12) });
   s = await waitState((x) => x.focusRow === 'Cat 1' && x.heroId === 'mock:movie2' && !x.heroHidden);

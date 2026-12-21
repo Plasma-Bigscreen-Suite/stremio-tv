@@ -93,6 +93,7 @@ function helpers(page) {
       inSidebar: !!a?.closest?.('#sidebar'),
       key: a?.dataset?.key || '',
       setting: a?.dataset?.setting || '',
+      action: a?.dataset?.action || '',
       part: a?.classList?.contains('home-row-main') ? 'main' : title === 'Move up' ? 'up' : title === 'Move down' ? 'down' : 'other',
       visible: (() => { const r = a.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.height > 0; })(),
     };
@@ -405,14 +406,29 @@ flow('home catalogs settings: what the list shows is what Home renders', async (
   {
     const A = 'org.test.e';
     const k = (id) => catalogKey(A, id);
+    const where = async () => { const f = await h.focused(); return [f.key, f.part]; };
+
+    // With a choice stored, the Reset to default button sits above the list.
+    await seed(page, [addon(A, 'Addon E', plain(20))], { homeRows: [k('p1'), k('p2')] });
+    await h.openCatalogsByRemote();
+    await h.press('ArrowUp');
+    const toReset = await h.focused();
+    await check('E: with a choice stored, Up on the first row reaches the Reset to default button',
+      toReset.inScreen && toReset.action === 'reset-home-rows', JSON.stringify(toReset));
+    await h.press('ArrowDown');
+    await check('E: Down from the Reset button returns to the first row', same(await where(), [k('p1'), 'main']), JSON.stringify(await h.focused()));
+    await h.press('ArrowRight');
+    await check('E: with the Reset button shown, Right on the first row still skips the disabled Move up',
+      same(await where(), [k('p1'), 'down']), JSON.stringify(await h.focused()));
+
     await seed(page, [addon(A, 'Addon E', plain(20))]);
     await h.openCatalogsByRemote();
-    const where = async () => { const f = await h.focused(); return [f.key, f.part]; };
     await h.press('ArrowUp');
     const top = await h.focused();
-    // Nothing focusable sits above the first row inside the screen, and the
-    // rail's first item is level with it, so Up stays where it is.
-    await check('E: Up on the first row keeps focus on it', !top.body && top.inScreen && same([top.key, top.part], [CW, 'main']),
+    // With no choice the Reset button is not displayed: nothing focusable sits
+    // above the first row inside the screen, and the rail's first item is
+    // level with it, so Up stays where it is.
+    await check('E: with no choice stored, Up on the first row keeps focus on it', !top.body && top.inScreen && same([top.key, top.part], [CW, 'main']),
       JSON.stringify(top));
     const first = (await h.listRows())[0];
     await check('E: the first On row has its Move up disabled', first.up === 'disabled' && first.down === 'enabled', JSON.stringify(first));
@@ -711,6 +727,210 @@ flow('home catalogs settings: what the list shows is what Home renders', async (
     await check('O: the reinstalled add-on\'s chosen catalog is On again', same(await h.onKeys(), [x1, h1]), JSON.stringify(await h.onKeys()));
     await check('O: Home matches after the reinstall', ...await h.homeMatches());
     await page.unroute('https://hint.example/**');
+  }
+
+  // ---- R. Reset to default ----
+  {
+    const A = 'org.test.r';
+    const k = (id) => catalogKey(A, id);
+    const addonsR = [addon(A, 'Addon R', [...plain(9), genreSourceCatalog])];
+    const where = async () => { const f = await h.focused(); return [f.key, f.part]; };
+    const resetRow = () => page.evaluate(() => {
+      const row = document.querySelector('#screens .screen:not(.hidden) .btn-row');
+      const btn = row?.querySelector('[data-action="reset-home-rows"]');
+      return {
+        button: btn ? btn.textContent.trim() : '',
+        display: row ? getComputedStyle(row).display : '',
+        height: row ? row.getBoundingClientRect().height : -1,
+      };
+    });
+    const shown = (r) => r.button === 'Reset to default' && r.display !== 'none' && r.height > 0;
+    const hidden = (r) => r.button === 'Reset to default' && r.display === 'none' && r.height === 0;
+    const modal = () => page.evaluate(() => ({
+      title: document.querySelector('#modal-root .modal-title')?.textContent || '',
+      items: [...document.querySelectorAll('#modal-root .modal-body .li-title')].map((n) => n.textContent),
+      focus: document.activeElement?.closest?.('#modal-root') ? document.activeElement.textContent.trim() : '',
+    }));
+    const waitNoModal = () => page.waitForFunction(() => !document.querySelector('#modal-root .modal'), null, { timeout: 3000 });
+    // From the first row of the list, Up to the button and OK.
+    const openResetDialog = async () => {
+      await h.press('ArrowUp');
+      await h.press('Enter');
+      await page.waitForSelector('#modal-root .modal-title', { timeout: 3000 });
+    };
+    const confirmReset = async () => {
+      await openResetDialog();
+      await h.press('ArrowDown');
+      const m = await modal();
+      await check('R: Down in the dialog reaches Reset', m.focus === 'Reset', JSON.stringify(m));
+      await h.press('Enter');
+      await waitNoModal();
+      await page.waitForFunction(() => [...document.querySelectorAll('#toast-root .toast')].some((t) => t.textContent === 'Home is back to its default rows'),
+        null, { timeout: 3000 });
+    };
+
+    // No choice stored: the button is not displayed and not reachable.
+    await seed(page, addonsR);
+    await h.openCatalogsByRemote();
+    const defaultRows = await h.listRows();
+    const defaultIntro = await h.intro();
+    await check('R: with no choice stored the Reset row is not displayed and takes no space', hidden(await resetRow()),
+      JSON.stringify(await resetRow()));
+    await check('R: with no choice stored the screen opens on the first row', same(await where(), [CW, 'main']), JSON.stringify(await h.focused()));
+    await h.press('ArrowUp');
+    await check('R: with no choice stored Up on the first row does not reach the button',
+      same(await where(), [CW, 'main']) && (await h.focused()).action === '', JSON.stringify(await h.focused()));
+
+    // One change stores a choice: the button appears above the list.
+    await h.clearToasts();
+    await h.click(k('p3'));
+    await check('R: after one change the Reset button is displayed', shown(await resetRow()), JSON.stringify(await resetRow()));
+    await h.openCatalogsByRemote();
+    await check('R: with a choice stored the screen still opens on the first row of the list',
+      same(await where(), [CW, 'main']), JSON.stringify(await h.focused()));
+    await h.press('ArrowUp');
+    await check('R: Up from the first row focuses the Reset button', (await h.focused()).action === 'reset-home-rows', JSON.stringify(await h.focused()));
+    await h.press('ArrowDown');
+    await check('R: Down from the Reset button returns to the list', same(await where(), [CW, 'main']), JSON.stringify(await h.focused()));
+
+    // Cancel, then Back, change nothing.
+    const chosenRows = await h.listRows();
+    const chosenStored = await h.stored();
+    await openResetDialog();
+    const asked = await modal();
+    await check('R: OK on the button asks "Reset Home to its default rows?" with Cancel focused',
+      asked.title === 'Reset Home to its default rows?' && same(asked.items, ['Cancel', 'Reset']) && asked.focus === 'Cancel',
+      JSON.stringify(asked));
+    await h.press('Enter');
+    await waitNoModal();
+    await check('R: Cancel changes nothing and focus returns to the Reset button',
+      same(await h.stored(), chosenStored) && same(await h.listRows(), chosenRows)
+      && (await h.focused()).action === 'reset-home-rows' && (await h.current()) === 'home-catalogs',
+      `${JSON.stringify(await h.stored())} ${JSON.stringify(await h.focused())}`);
+    await h.press('ArrowDown');
+    await openResetDialog();
+    await h.press('Escape');
+    await waitNoModal();
+    await check('R: Back closes the dialog, changes nothing, stays on the screen with focus on the Reset button',
+      same(await h.stored(), chosenStored) && same(await h.listRows(), chosenRows)
+      && (await h.focused()).action === 'reset-home-rows' && (await h.current()) === 'home-catalogs',
+      `${await h.current()} ${JSON.stringify(await h.stored())} ${JSON.stringify(await h.focused())}`);
+
+    // Reset.
+    await h.press('ArrowDown');
+    await h.clearToasts();
+    await confirmReset();
+    const s = await h.settings();
+    await check('R: Reset stores an empty list and leaves the other settings alone',
+      same(s.homeRows, []) && s.trailerPreviews === 'off' && s.subtitleSize === 150, JSON.stringify(s));
+    await check('R: after Reset the list is the default list exactly', same(await h.listRows(), defaultRows),
+      JSON.stringify(await h.listRows()));
+    await check('R: after Reset the count matches the default', (await h.intro()) === defaultIntro, `${await h.intro()} / ${defaultIntro}`);
+    await check('R: after Reset the button row is no longer displayed', hidden(await resetRow()), JSON.stringify(await resetRow()));
+    const afterReset = await h.focused();
+    await check('R: after Reset focus is on the first row of the list',
+      !afterReset.body && afterReset.inScreen && same([afterReset.key, afterReset.part], [CW, 'main']), JSON.stringify(afterReset));
+    await check('R: after Reset the toast says so', (await h.toasts()).includes('Home is back to its default rows'), (await h.toasts()).join(' | '));
+    await check('R: Home matches the default after Reset', ...await h.homeMatches());
+
+    // The reset survives a reload.
+    await saveJsCoverage();
+    await page.reload();
+    await page.waitForFunction(() => window.stremioTV?.router.current() === 'home', null, { timeout: 10000 });
+    await h.openCatalogs();
+    await check('R: after a reload the list is still the default and the button is not displayed',
+      same(await h.listRows(), defaultRows) && hidden(await resetRow()) && same(await h.stored(), []),
+      `${JSON.stringify(await h.listRows())} ${JSON.stringify(await resetRow())}`);
+
+    // A new change after the reset stores a fresh list.
+    await h.click(k('p2'));
+    await check('R: a change after Reset stores a fresh list and the button comes back',
+      same(await h.stored(), [CW, ...['p1', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'].map(k)]) && shown(await resetRow()),
+      `${JSON.stringify(await h.stored())} ${JSON.stringify(await resetRow())}`);
+    await check('R: Home matches the new change', ...await h.homeMatches());
+  }
+
+  // ---- S. Reset after a choice with a second genre source and rows of a removed add-on ----
+  {
+    const SA = 'org.test.sa';
+    const SB = 'org.test.sb';
+    const SC = 'org.test.sc';
+    const sourceOf = (name, options) => ({ type: 'movie', id: 'src', name, extra: [{ name: 'genre', options }] });
+    const addonA = addon(SA, 'Addon SA', [...plain(8, 'a', 'Alpha'), sourceOf('Source A', ['Drama', 'Action'])]);
+    const addonB = addon(SB, 'Addon SB', [sourceOf('Source B', ['Drama', 'Comedy'])]);
+    const addonC = addon(SC, 'Addon SC', plain(2, 'c', 'Gamma'));
+    const [srcA, srcB] = [catalogKey(SA, 'src'), catalogKey(SB, 'src')];
+    const [a1, c1] = [catalogKey(SA, 'a1'), catalogKey(SC, 'c1')];
+    const dramaB = genreKey(srcB, 'Drama');
+    const setAddons = (a) => page.evaluate((list) => localStorage.setItem('stv.addons', JSON.stringify(list)), a);
+    const reset = async () => {
+      await h.openCatalogsByRemote();
+      await h.press('ArrowUp');
+      await h.press('Enter');
+      await page.waitForSelector('#modal-root .modal-title', { timeout: 3000 });
+      await h.press('ArrowDown');
+      await h.press('Enter');
+      await page.waitForFunction(() => !document.querySelector('#modal-root .modal'), null, { timeout: 3000 });
+    };
+
+    // The default lists, with and without C, before any choice.
+    await seed(page, [addonA, addonB]);
+    await h.openCatalogs();
+    const defaultAB = await h.listRows();
+    await setAddons([addonA, addonB, addonC]);
+    await h.openCatalogs();
+    const defaultABC = await h.listRows();
+
+    // A choice with B's genre row and C's catalog; then C is removed and a
+    // toggle keeps C's key stored.
+    await seed(page, [addonA, addonB, addonC], { homeRows: [srcB, dramaB, c1, a1] });
+    await setAddons([addonA, addonB]);
+    await h.openCatalogs();
+    await h.click(srcA);
+    await check('S: the choice holds B\'s genre row and the removed add-on\'s catalog',
+      same(await h.stored(), [srcB, dramaB, c1, a1, srcA]), JSON.stringify(await h.stored()));
+
+    await reset();
+    await check('S: after Reset the stored list is empty (the removed add-on\'s row is forgotten)', same(await h.stored(), []),
+      JSON.stringify(await h.stored()));
+    const rows = await h.listRows();
+    await check('S: after Reset only the first source\'s genre rows are listed, and the list is the default',
+      same(rows, defaultAB) && !rows.some((r) => r.key.startsWith(`genre:${enc(srcB)}:`)), JSON.stringify(rows));
+    await check('S: Home matches the default after Reset', ...await h.homeMatches());
+
+    await setAddons([addonA, addonB, addonC]);
+    await h.openCatalogs();
+    await check('S: reinstalling the removed add-on brings back nothing beyond the default',
+      same(await h.listRows(), defaultABC) && !(await h.onKeys()).includes(c1) && same(await h.stored(), []),
+      JSON.stringify(await h.listRows()));
+    await check('S: Home matches the default after the reinstall', ...await h.homeMatches());
+  }
+
+  // ---- T. Reset from a list where nothing resolves ----
+  {
+    const T = 'org.test.t';
+    const addonsT = [addon(T, 'Addon T', plain(3))];
+    await seed(page, addonsT);
+    await h.openCatalogs();
+    const defaultT = await h.listRows();
+    await seed(page, addonsT, { homeRows: ['catalog:org.gone:movie:p1'] });
+    await h.showHome();
+    await check('T: Home shows the choose-rows note before Reset', (await h.homeNote()).startsWith('Nothing to show. Choose rows'),
+      await h.homeNote());
+    await h.openCatalogsByRemote();
+    await check('T: every row is Off and the screen opens on the first row',
+      (await h.onKeys()).length === 0 && (await h.focused()).part === 'main', JSON.stringify(await h.focused()));
+    await h.press('ArrowUp');
+    await h.press('Enter');
+    await page.waitForSelector('#modal-root .modal-title', { timeout: 3000 });
+    await h.press('ArrowDown');
+    await h.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('#modal-root .modal'), null, { timeout: 3000 });
+    await check('T: after Reset the list is the default', same(await h.listRows(), defaultT) && same(await h.stored(), []),
+      JSON.stringify(await h.listRows()));
+    const [ok, info] = await h.homeMatches();
+    await check('T: after Reset Home shows the default rows', ok && same(await h.homeTitles(), ['Plain 1', 'Plain 2', 'Plain 3'])
+      && (await h.homeNote()) === '', `${info} ${await h.homeNote()}`);
   }
 
   await saveJsCoverage();

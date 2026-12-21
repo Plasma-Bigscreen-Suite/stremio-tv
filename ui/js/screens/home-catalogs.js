@@ -2,14 +2,14 @@
 // order. The built-in Continue Watching row and the genre rows are listed
 // alongside every catalog of the installed addons. OK turns the focused row on
 // or off; the arrows move it. Rows turned off are not deleted: they wait at the
-// bottom of the list. A genre row belongs to the catalog it queries, so turning
+// bottom of the list. Reset to default forgets the choice. A genre row belongs to the catalog it queries, so turning
 // that catalog off takes the genre rows with it.
 
-import { el, toast } from '../ui.js';
+import { el, toast, confirmModal } from '../ui.js';
 import { Nav } from '../nav.js';
 import { icon } from '../icons.js';
 import {
-  availableHomeRows, homeRows, chosenHomeRows, saveHomeRowKeys,
+  availableHomeRows, homeRows, chosenHomeRows, chosenHomeRowKeys, saveHomeRowKeys, setHomeRowKeys,
 } from '../home-rows.js';
 
 export async function render() {
@@ -23,10 +23,23 @@ export async function render() {
       introCount)
   );
 
+  // Back to no choice: Home as it is before anyone arranges it. Only offered
+  // once there is a choice to undo.
+  const resetBtn = el('button', { class: 'focusable btn', 'data-action': 'reset-home-rows' }, icon('restore'), 'Reset to default');
+  const resetRow = el('div', { class: 'btn-row' }, resetBtn);
   const list = el('div', { class: 'settings-list home-catalog-list' });
-  root.append(list);
+  root.append(resetRow, list);
 
-  const available = availableHomeRows();
+  let available = availableHomeRows();
+
+  resetBtn.addEventListener('click', async () => {
+    if (!await confirmModal('Reset Home to its default rows?', { okLabel: 'Reset' })) return;
+    setHomeRowKeys([]);
+    available = availableHomeRows(); // the genre rows on offer follow the choice
+    draw();
+    Nav.focusFirst(root);
+    toast('Home is back to its default rows');
+  });
 
   // Stores a choice as Home will show it and returns it, or null when it would
   // leave Home empty. The first change to a Home nobody
@@ -78,11 +91,12 @@ export async function render() {
     const shownKeys = new Set(shown.map((row) => row.key));
     const order = [...shown, ...available.filter((row) => !shownKeys.has(row.key))];
     introCount.textContent = `${shown.length} of ${available.length} rows on Home.`;
+    resetRow.style.display = chosenHomeRowKeys() ? '' : 'none';
     list.replaceChildren();
     for (const row of order) {
       const on = shownKeys.has(row.key);
       const pill = el('span', { class: on ? 'toggle-pill on' : 'toggle-pill', text: on ? 'On' : 'Off' });
-      const main = el('button', { class: 'focusable home-row-main', 'data-key': row.key },
+      const main = el('button', { class: 'focusable home-row-main', 'data-key': row.key, ...(row === order[0] ? { 'data-nav-default': '' } : {}) },
         el('div', { class: 'setting-text' },
           el('div', { class: 'li-title', text: row.title }),
           el('div', { class: 'li-sub', text: row.sub })),
