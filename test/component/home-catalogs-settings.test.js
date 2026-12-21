@@ -246,10 +246,14 @@ flow('home catalogs settings: what the list shows is what Home renders', async (
     await h.openCatalogs();
     await h.click(catalogKey(A, 'p3'));
     const kept = await h.stored();
-    await check('I: after one toggle the stored list holds only valid, unique keys',
-      same(kept, [...resolved, catalogKey(A, 'p3')])
-      && kept.every((k) => typeof k === 'string' && all.includes(k)) && new Set(kept).size === kept.length,
+    // Keys of catalogs that are not installed right now stay where they were;
+    // junk, repeats and a genre its installed source no longer offers go.
+    await check('I: after one toggle the stored list keeps the rows of what is not installed, drops junk and repeats',
+      same(kept, [catalogKey(A, 'p2'), gone, genreKey(gone, 'Drama'), src, genreKey(src, 'Drama'), CW, catalogKey(A, 'p1'), catalogKey(A, 'p3')]),
       JSON.stringify(kept));
+    await check('I: after one toggle the screen shows On only the rows that resolve',
+      same(await h.onKeys(), [...resolved, catalogKey(A, 'p3')]), JSON.stringify(await h.onKeys()));
+    await check('I: Home matches after the toggle', ...await h.homeMatches());
 
     await seed(page, addons, { homeRows: [gone, 'junk', genreKey(gone, 'Drama'), genreKey(src, 'Comedy')] });
     await h.openCatalogs();
@@ -261,12 +265,14 @@ flow('home catalogs settings: what the list shows is what Home renders', async (
       && (await h.homeTitles()).length === 0, await h.homeNote());
     await h.openCatalogs();
     await h.click(catalogKey(A, 'p1'));
-    await check('I: turning one row on works', same(await h.onKeys(), [catalogKey(A, 'p1')])
-      && same(await h.stored(), [catalogKey(A, 'p1')]), JSON.stringify(await h.stored()));
+    await check('I: turning one row on works; the not-installed keys stay stored ahead of it, junk and the stale genre go',
+      same(await h.onKeys(), [catalogKey(A, 'p1')])
+      && same(await h.stored(), [gone, genreKey(gone, 'Drama'), catalogKey(A, 'p1')]), JSON.stringify(await h.stored()));
     const [ok, info] = await h.homeMatches();
     await check('I: Home then shows it', ok && same(await h.homeTitles(), ['Plain 1']), info);
 
-    for (const junk of ['x', 5, {}]) {
+    // A list with no text in it is no choice at all.
+    for (const junk of ['x', 5, {}, [null, 5, {}, ['x']]]) {
       await seed(page, addons, { homeRows: junk });
       await h.openCatalogs();
       await check(`I: homeRows ${JSON.stringify(junk)} shows the default`, same(await h.onKeys(), all), JSON.stringify(await h.onKeys()));
@@ -313,17 +319,24 @@ flow('home catalogs settings: what the list shows is what Home renders', async (
       same(await h.onKeys(), chosen), JSON.stringify(await h.onKeys()));
     await check('J: Home matches after the reinstall', ...await h.homeMatches());
 
+    // While B is away: turn a2 on, then move it above a3.
     await page.evaluate((a) => localStorage.setItem('stv.addons', JSON.stringify(a)), [addonA]);
     await h.openCatalogs();
     await h.click(catalogKey(A, 'a2'));
+    await page.locator(`#screens .screen:not(.hidden) .home-row-item[data-key="${catalogKey(A, 'a2')}"] button[title="Move up"]`).dispatchEvent('click');
+    await page.waitForTimeout(100);
+    const awayOrder = [catalogKey(Bid, 'b1'), catalogKey(A, 'a1'), catalogKey(Bid, 'b2'), catalogKey(A, 'a2'), catalogKey(A, 'a3')];
+    await check('J: while the add-on is away the screen shows the toggle and the move, its rows stay stored in their places',
+      same(await h.onKeys(), [catalogKey(A, 'a1'), catalogKey(A, 'a2'), catalogKey(A, 'a3')]) && same(await h.stored(), awayOrder),
+      `${JSON.stringify(await h.stored())} ${JSON.stringify(await h.onKeys())}`);
     await page.evaluate((a) => localStorage.setItem('stv.addons', JSON.stringify(a)), [addonA, movedB]);
     await h.openCatalogs();
-    await check('J (current behaviour): a toggle while the add-on is away forgets its rows; they come back Off',
-      same(await h.stored(), [catalogKey(A, 'a1'), catalogKey(A, 'a3'), catalogKey(A, 'a2')])
-      && same(await h.onKeys(), [catalogKey(A, 'a1'), catalogKey(A, 'a3'), catalogKey(A, 'a2')])
-      && (await h.offKeys()).includes(catalogKey(Bid, 'b1')) && (await h.offKeys()).includes(catalogKey(Bid, 'b2')),
+    await check('J: a toggle and a move while the add-on is away keep its rows; reinstalled, they are On in their old places',
+      same(await h.stored(), awayOrder) && same(await h.onKeys(), awayOrder),
       `${JSON.stringify(await h.stored())} ${JSON.stringify(await h.onKeys())}`);
-    await check('J: Home matches after the add-on came back', ...await h.homeMatches());
+    const [ok, info] = await h.homeMatches();
+    await check('J: Home renders the add-on\'s rows back in their places',
+      ok && same(await h.homeTitles(), ['Beta 1', 'Alpha 1', 'Beta 2', 'Alpha 2', 'Alpha 3']), info);
   }
 
   // ---- K. The last-row guard with a source and its genre row ----
@@ -586,6 +599,118 @@ flow('home catalogs settings: what the list shows is what Home renders', async (
     await h.showHome();
     await check('M: with no catalogs installed Home points to Add-ons, not to choosing rows',
       (await h.homeNote()).startsWith('No catalogs yet.'), await h.homeNote());
+  }
+
+  // ---- N. Genre rows keep their catalog when the add-ons change places ----
+  {
+    const GA = 'org.test.na';
+    const GB = 'org.test.nb';
+    const sourceOf = (name, options) => ({ type: 'movie', id: 'src', name, extra: [{ name: 'genre', options }] });
+    const addonA = addon(GA, 'Addon NA', [sourceOf('Source A', ['Drama', 'Action'])]);
+    const addonB = addon(GB, 'Addon NB', [sourceOf('Source B', ['Drama', 'Comedy'])]);
+    const [srcA, srcB] = [catalogKey(GA, 'src'), catalogKey(GB, 'src')];
+    const [dramaA, dramaB] = [genreKey(srcA, 'Drama'), genreKey(srcB, 'Drama')];
+    const homeRowsWithSubs = () => page.evaluate(() => [...document.querySelectorAll('#screens .screen:not(.hidden) .home-rows > .row-section h2.row-title')]
+      .map((t) => [t.firstChild.textContent.trim(), t.querySelector('.row-sub')?.textContent || '']));
+    const dramaARow = (rows) => rows.find((r) => r.key === dramaA);
+
+    await seed(page, [addonA, addonB], { homeRows: [srcA, dramaA, srcB] });
+    await h.openCatalogs();
+    const before = (await h.listRows()).filter((r) => r.on);
+    // Reinstalling A puts it after B: B's catalog is now the first genre source.
+    await page.evaluate((a) => localStorage.setItem('stv.addons', JSON.stringify(a)), [addonB, addonA]);
+    await h.openCatalogs();
+    const after = await h.listRows();
+    await check('N: after the add-ons change places A\'s Drama is still On, in its place, named by its catalog',
+      same(after.filter((r) => r.on), before) && same(await h.onKeys(), [srcA, dramaA, srcB])
+      && dramaARow(after)?.sub === 'movie · Addon NA · from Source A', JSON.stringify(after));
+    await check('N: B\'s genre rows are now offered, Off',
+      same(after.filter((r) => r.key.startsWith(`genre:${enc(srcB)}:`)).map((r) => [r.key, r.on, r.sub]),
+        [[dramaB, false, 'movie · Addon NB · from Source B'], [genreKey(srcB, 'Comedy'), false, 'movie · Addon NB · from Source B']]),
+      JSON.stringify(after));
+    await check('N: Home matches after the add-ons change places', ...await h.homeMatches());
+
+    await h.openCatalogs();
+    await h.clearToasts();
+    await h.click(dramaB);
+    await check('N: a genre row of B can be turned on (its catalog is On)',
+      same(await h.onKeys(), [srcA, dramaA, srcB, dramaB]) && same(await h.stored(), [srcA, dramaA, srcB, dramaB]),
+      `${(await h.toasts()).join(' | ')} ${JSON.stringify(await h.stored())}`);
+    const [ok, info] = await h.homeMatches();
+    const subs = await homeRowsWithSubs();
+    await check('N: Home shows both Drama rows, each named by its own add-on',
+      ok && same(subs, [['Source A', 'movie · Addon NA'], ['Drama', 'movie · Addon NA'], ['Source B', 'movie · Addon NB'], ['Drama', 'movie · Addon NB']]),
+      `${info} ${JSON.stringify(subs)}`);
+
+    await h.openCatalogs();
+    await h.click(srcA);
+    await check('N: turning A\'s catalog off turns off A\'s genre rows only',
+      same(await h.onKeys(), [srcB, dramaB]) && same(await h.stored(), [srcB, dramaB]),
+      `${JSON.stringify(await h.onKeys())} ${JSON.stringify(await h.stored())}`);
+    await check('N: Home matches after A\'s catalog is off', ...await h.homeMatches());
+  }
+
+  // ---- O. The new add-on hint on the Add-ons screen ----
+  {
+    const X = 'org.test.ox';
+    const HINT = 'org.test.hint';
+    const hintUrl = 'https://hint.example/manifest.json';
+    const hintMsg = 'To see the new catalogs on Home, turn them on in Settings → Home catalogs';
+    const hintManifest = {
+      id: HINT, name: 'Hint Addon', version: '1.0.0', resources: ['catalog'], types: ['movie'], idPrefixes: ['mock:'],
+      catalogs: [{ type: 'movie', id: 'h1', name: 'Hint One' }, { type: 'movie', id: 'h2', name: 'Hint Two' }],
+    };
+    // The manifest from a second host; its catalog requests go to the mock add-on.
+    await page.route('https://hint.example/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/manifest.json') {
+        return route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(hintManifest) });
+      }
+      const response = await route.fetch({ url: B + path });
+      return route.fulfill({ response, headers: { ...response.headers(), 'access-control-allow-origin': '*' } });
+    });
+    const installByUrl = async () => {
+      await h.show('addons');
+      await h.clearToasts();
+      await page.locator('#screens .screen:not(.hidden) .btn', { hasText: 'Add addon by URL' }).dispatchEvent('click');
+      await page.waitForSelector('.osk-rows', { timeout: 5000 });
+      await page.keyboard.type(hintUrl, { delay: 5 });
+      await page.locator('.osk-key', { hasText: /^Done$/ }).dispatchEvent('click');
+      await page.waitForFunction(() => [...document.querySelectorAll('#toast-root .toast')].some((t) => /^(Installed|Could not install)/.test(t.textContent)),
+        null, { timeout: 5000 });
+    };
+    const installedIds = () => page.evaluate(() => JSON.parse(localStorage.getItem('stv.addons') || '[]').map((a) => a.manifest.id));
+    const [x1, h1, h2] = [catalogKey(X, 'p1'), catalogKey(HINT, 'h1'), catalogKey(HINT, 'h2')];
+    const addonX = addon(X, 'Addon OX', plain(2));
+
+    await seed(page, [addonX], { homeRows: [x1] });
+    await installByUrl();
+    await check('O: with a choice stored, installing an add-on by URL says how to put its catalogs on Home',
+      (await h.toasts()).includes('Installed: Hint Addon') && (await h.toasts()).includes(hintMsg)
+      && same(await installedIds(), [X, HINT]), `${(await h.toasts()).join(' | ')} ${JSON.stringify(await installedIds())}`);
+    await h.showHome();
+    await check('O: Home does not show the new add-on\'s catalogs', same(await h.homeTitles(), ['Plain 1']), JSON.stringify(await h.homeTitles()));
+    await h.openCatalogs();
+    await check('O: the settings list offers the new catalogs, Off',
+      same(await h.onKeys(), [x1]) && (await h.offKeys()).includes(h1) && (await h.offKeys()).includes(h2),
+      JSON.stringify(await h.listRows()));
+
+    await seed(page, [addonX]);
+    await installByUrl();
+    await check('O: with no choice stored there is no such hint',
+      (await h.toasts()).includes('Installed: Hint Addon') && !(await h.toasts()).includes(hintMsg),
+      (await h.toasts()).join(' | '));
+
+    // A reinstall: one of its catalogs is already in the stored list.
+    await seed(page, [addonX], { homeRows: [x1, h1] });
+    await installByUrl();
+    await check('O: reinstalling an add-on whose catalog is chosen gives no such hint',
+      (await h.toasts()).includes('Installed: Hint Addon') && !(await h.toasts()).includes(hintMsg),
+      (await h.toasts()).join(' | '));
+    await h.openCatalogs();
+    await check('O: the reinstalled add-on\'s chosen catalog is On again', same(await h.onKeys(), [x1, h1]), JSON.stringify(await h.onKeys()));
+    await check('O: Home matches after the reinstall', ...await h.homeMatches());
+    await page.unroute('https://hint.example/**');
   }
 
   await saveJsCoverage();

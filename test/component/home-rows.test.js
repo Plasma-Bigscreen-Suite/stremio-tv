@@ -553,3 +553,130 @@ flow('home rows: the choice survives a reload, a restart, a profile switch and a
   await saveJsCoverage();
   await check('no uncaught page errors', pageErrors.length === 0, pageErrors.join('; '));
 });
+
+flow('home rows: long lists, the request cap, genre sources and stored junk', async ({ check, cleanup }) => {
+  const { page, pageErrors, saveJsCoverage, net, addon, state, waitState, settled, openHome } = await homeSession(cleanup);
+  const keysSeen = () => net.seen.map((r) => r.key);
+  // Waits until at least n catalog requests were made, then a short settle
+  // so any request beyond them would show up too.
+  const requested = async (n) => {
+    const end = Date.now() + 5000;
+    while (net.seen.length < n && Date.now() < end) await page.waitForTimeout(50);
+    await page.waitForTimeout(300);
+    return keysSeen();
+  };
+  const twenty = plain('c', 'Cat', 20);
+  const ids = twenty.map((c) => c.id);
+  const names = twenty.map((c) => c.name);
+  const twentyAddons = [addon(twenty)];
+  const twentyRows = ids.map((id) => ck(id));
+
+  // ---- L: at most thirteen catalogs are asked for at once, in row order ----
+  await openHome({ addons: twentyAddons, homeRows: twentyRows, hold: ids });
+  let s = await waitState((x) => x.titles.length === 20);
+  await check('twenty rows, all held: every section is there in order, each showing Loading…',
+    eq(s.titles, names) && eq(s.loading, names), JSON.stringify(s));
+  let seen = await requested(13);
+  await check('twenty rows, all held: exactly the first thirteen catalogs are asked for',
+    eq(seen, ids.slice(0, 13)), JSON.stringify(seen));
+  net.release('c5');
+  await waitState((x) => !x.loading.includes('Cat 5'));
+  seen = await requested(14);
+  await check('one row fills: exactly one more catalog is asked for, the fourteenth',
+    eq(seen, ids.slice(0, 14)), JSON.stringify(seen));
+  net.release('c1', 'fail');
+  net.release('c2', 'empty');
+  s = await waitState((x) => !x.titles.includes('Cat 1') && !x.titles.includes('Cat 2'));
+  seen = await requested(16);
+  await check('a failing and an empty row: the fifteenth and sixteenth are asked for, no more',
+    seen.length === 16 && eq(seen.slice(14).sort(), ['c15', 'c16']), JSON.stringify(seen));
+  await check('a failing and an empty row: both sections leave, the rest keep their order',
+    eq(s.titles, names.slice(2)) && eq(s.loading, names.slice(2).filter((n) => n !== 'Cat 5')), JSON.stringify(s));
+  for (const id of ids.slice(2)) if (id !== 'c5') net.release(id);
+  s = await settled();
+  seen = keysSeen();
+  await check('everything released: the remaining rows are filled, in the stored order',
+    eq(s.titles, names.slice(2)) && s.cards.every((n) => n === 5) && !s.note, JSON.stringify(s));
+  await check('everything released: each of the twenty catalogs was asked for exactly once',
+    seen.length === 20 && eq([...seen].sort(), [...ids].sort()), JSON.stringify(seen));
+
+  // The default Home (eight catalogs and the genre rows) asks for all of them at once.
+  const dGenres = cat('gen', 'Genres', [{ name: 'genre', options: ['Drama', 'Comedy', 'Action', 'Thriller', 'Sci-Fi'] }]);
+  const dKeys = [...ids.slice(0, 8), 'gen|Drama', 'gen|Comedy', 'gen|Action', 'gen|Thriller', 'gen|Sci-Fi'];
+  await openHome({ addons: [addon([...twenty.slice(0, 8), dGenres])], hold: dKeys });
+  s = await waitState((x) => x.titles.length === 13);
+  seen = await requested(13);
+  await check('no choice, all held: the thirteen default rows are all asked for at once',
+    s.loading.length === 13 && eq([...seen].sort(), [...dKeys].sort()), `${JSON.stringify(s.titles)} ${JSON.stringify(seen)}`);
+  net.reset();
+  await settled();
+
+  // ---- M: no "nothing to show" note while a row is still waiting or held ----
+  const emptyRules = Object.fromEntries(ids.map((id) => [id, 'empty']));
+  await openHome({ addons: twentyAddons, homeRows: twentyRows, rules: emptyRules, hold: ids.slice(0, 13) });
+  seen = await requested(13);
+  s = await state();
+  await check('twenty empty rows, the first thirteen held: all twenty sections wait, no note',
+    eq(seen, ids.slice(0, 13)) && eq(s.loading, names) && !s.note, `${JSON.stringify(s)} ${JSON.stringify(seen)}`);
+  for (const id of ids.slice(0, 12)) net.release(id, 'empty');
+  await waitState((x) => eq(x.titles, ['Cat 13']) && net.seen.length === 20);
+  await page.waitForTimeout(300);
+  s = await state();
+  await check('every row empty but the last held one: no note yet',
+    eq(s.titles, ['Cat 13']) && !s.note && net.seen.length === 20, `${JSON.stringify(s)} ${JSON.stringify(keysSeen())}`);
+  net.release('c13', 'empty');
+  s = await waitState((x) => !!x.note);
+  await check('the last row settles empty: Home says there is nothing to show right now',
+    s.titles.length === 0 && s.note.startsWith(NOTHING_NOW), JSON.stringify(s));
+
+  // ---- N: Continue Watching as row fifteen, behind fourteen held catalogs ----
+  const fourteen = ids.slice(0, 14);
+  await openHome({ addons: twentyAddons, homeRows: [...fourteen.map((id) => ck(id)), CW], library: progress(12), hold: fourteen });
+  s = await waitState((x) => x.titles.length === 15 && x.cards[14] === 1);
+  seen = await requested(13);
+  await check('Continue Watching fifteenth, catalogs held: it is already shown at the end',
+    eq(s.titles, [...names.slice(0, 14), 'Continue Watching']) && s.cards[14] === 1 && s.loading.length === 14
+    && eq(seen, ids.slice(0, 13)), `${JSON.stringify(s)} ${JSON.stringify(seen)}`);
+  for (const id of fourteen) net.release(id);
+  s = await settled();
+  await check('Continue Watching fifteenth: once every catalog answers the rows are in order and filled',
+    eq(s.titles, [...names.slice(0, 14), 'Continue Watching']) && s.cards.every((n) => n > 0)
+    && eq([...keysSeen()].sort(), [...fourteen].sort()) && pageErrors.length === 0, `${JSON.stringify(s)} ${pageErrors.join('; ')}`);
+
+  // ---- O: genre rows keep their catalog when the add-on order changes ----
+  const TWO_BASE = 'http://two.test';
+  const aAddon = addon([cat('ga', 'A catalog', [{ name: 'genre', options: ['Drama', 'Comedy'] }])]);
+  const bAddon = addon([cat('gb', 'B catalog', [{ name: 'genre', options: ['Drama', 'Action'] }])], { id: TWO, name: 'Second Addon', base: TWO_BASE });
+  const oRows = [ck('ga'), gk(ck('ga'), 'Drama'), ck('gb', TWO)];
+  const aDrama = `${B}/catalog/movie/ga/genre=Drama.json`;
+  const fromA = (x) => x.subs[1] === 'movie · Mock Addon';
+  for (const [label, addons] of [['A first', [aAddon, bAddon]], ['B moved first', [bAddon, aAddon]]]) {
+    await openHome({ addons, homeRows: oRows });
+    s = await settled();
+    seen = net.seen.map((r) => r.url);
+    await check(`genre row from A, ${label}: the rows are A catalog, Drama, B catalog`,
+      eq(s.titles, ['A catalog', 'Drama', 'B catalog']) && s.cards.every((n) => n === 5), JSON.stringify(s));
+    await check(`genre row from A, ${label}: Drama names add-on A and asks A's catalog for Drama`,
+      fromA(s) && seen.includes(aDrama) && !seen.some((u) => u.includes('/gb/genre=')), `${JSON.stringify(s.subs)} ${JSON.stringify(seen)}`);
+  }
+  await openHome({ addons: [bAddon, aAddon] });
+  s = await settled();
+  seen = net.seen.map((r) => r.url);
+  await check('no choice with B first: the genre rows come from B',
+    eq(s.titles, ['B catalog', 'A catalog', 'Drama', 'Action']) && s.subs[2] === 'movie · Second Addon' && s.subs[3] === 'movie · Second Addon'
+    && seen.includes(`${TWO_BASE}/catalog/movie/gb/genre=Drama.json`) && !seen.some((u) => u.includes('/ga/genre=')),
+    `${JSON.stringify(s)} ${JSON.stringify(seen)}`);
+
+  // ---- P: a stored list with no text in it is no choice ----
+  const three = [addon(plain('c', 'Cat', 3))];
+  await openHome({ addons: three, homeRows: [null, 5, {}] });
+  s = await settled();
+  await check('a stored list of only non-strings: the default Home', eq(s.titles, ['Cat 1', 'Cat 2', 'Cat 3']) && !s.note, JSON.stringify(s));
+  await openHome({ addons: three, homeRows: ['nonsense'] });
+  s = await settled();
+  await check('a stored list of text that resolves to nothing: Home says to choose rows',
+    s.titles.length === 0 && s.note.startsWith(NOTHING_CHOSEN), JSON.stringify(s));
+
+  await saveJsCoverage();
+  await check('no uncaught page errors', pageErrors.length === 0, pageErrors.join('; '));
+});

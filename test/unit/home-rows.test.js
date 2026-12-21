@@ -254,7 +254,7 @@ test('a genre key the source no longer offers is skipped', async () => {
   assert.deepEqual(keysOf(homeRows()), [src, action]);
 });
 
-test('a genre key built from a catalog that is not the genre source is skipped', async () => {
+test('a genre key names its own source catalog when that catalog can be a source and is in the list', async () => {
   reset();
   const { homeRows } = await load();
   const { catalogKey } = await loadAddons();
@@ -264,10 +264,35 @@ test('a genre key built from a catalog that is not the genre source is skipped',
   install(a);
   const k1 = catalogKey(a, first);
   const k2 = catalogKey(a, second);
-  const orphan = `genre:${encodeURIComponent(k2)}:Drama`;
+  const fromSecond = `genre:${encodeURIComponent(k2)}:Drama`;
   const real = `genre:${encodeURIComponent(k1)}:Drama`;
-  settings({ homeRows: [k1, k2, orphan, real] });
-  assert.deepEqual(keysOf(homeRows()), [k1, k2, real]);
+  settings({ homeRows: [k1, k2, fromSecond, real] });
+  const rows = homeRows();
+  assert.deepEqual(keysOf(rows), [k1, k2, fromSecond, real]);
+  // the second catalog's genre row queries the second catalog and says so
+  assert.equal(rows[2].sourceKey, k2);
+  assert.equal(rows[2].catalog.id, 'second');
+  assert.equal(rows[2].sub, 'movie · A · from SECOND');
+  assert.equal(rows[2].homeSub, 'movie · A');
+  assert.equal(rows[3].sourceKey, k1);
+  // without its catalog's key in the list it is skipped
+  settings({ homeRows: [k1, fromSecond, real] });
+  assert.deepEqual(keysOf(homeRows()), [k1, real]);
+
+  // a catalog that cannot be a source never resolves, even with its key in the list
+  const cannot = async (catalog, genre = 'Drama', installed = true) => {
+    const b = addon('b', [catalog]);
+    install(a, ...(installed ? [b] : []));
+    const kb = catalogKey(b, catalog);
+    const key = `genre:${encodeURIComponent(kb)}:${genre}`;
+    settings({ homeRows: [k1, kb, key] });
+    return keysOf(homeRows()).includes(key);
+  };
+  assert.equal(await cannot(genreCat('good', ['Drama'])), true);
+  assert.equal(await cannot(genreCat('series', ['Drama'], { type: 'series' })), false);
+  assert.equal(await cannot({ id: 'req', type: 'movie', name: 'REQ', extra: [{ name: 'genre', isRequired: true, options: ['Drama'] }] }), false);
+  assert.equal(await cannot(genreCat('good', ['Comedy'])), false); // does not offer Drama
+  assert.equal(await cannot(genreCat('good', ['Drama']), 'Drama', false), false); // not installed
 });
 
 test('a genre source beyond the default eight: default keeps the genre rows, a chosen list needs the source', async () => {
@@ -437,4 +462,153 @@ test('a saved choice reads back in order from storage and from a re-imported mod
   assert.equal(saved.trailerPreviews, 'off');
   const again = await import('../../ui/js/home-rows.js?reimport');
   assert.deepEqual(again.chosenHomeRowKeys(), keys);
+});
+
+// ---- round two: genre sources, saving, ignored entries, new addons ---------------
+
+test('chosen genre rows keep their source when the addon order changes', async () => {
+  reset();
+  const { homeRows, availableHomeRows, defaultHomeRowKeys } = await load();
+  const { catalogKey } = await loadAddons();
+  const am = genreCat('am', ['Drama', 'Comedy']);
+  const bm = genreCat('bm', ['Drama', 'Action']);
+  const a = addon('a', [am]);
+  const b = addon('b', [bm]);
+  install(a, b);
+  const ka = catalogKey(a, am);
+  const kb = catalogKey(b, bm);
+  const dramaA = `genre:${encodeURIComponent(ka)}:Drama`;
+  const keys = [ka, dramaA, kb];
+  settings({ homeRows: keys });
+  const before = homeRows();
+  assert.deepEqual(keysOf(before), keys);
+  // only A's catalog is the genre source, so only its genre rows are offered
+  assert.deepEqual(availableHomeRows().filter((row) => row.kind === 'genre').map((row) => row.sourceKey), [ka, ka]);
+
+  // reinstalling A moves it to the end of the list: B's catalog is now the first source
+  install(b, a);
+  const after = homeRows();
+  assert.deepEqual(keysOf(after), keys);
+  assert.equal(after[1].sourceKey, ka);
+  assert.equal(after[1].sub, 'movie · A · from AM');
+  assert.equal(after[1].homeSub, 'movie · A');
+  assert.equal(after[1].addon.manifest.id, 'a');
+  const genres = availableHomeRows().filter((row) => row.kind === 'genre');
+  // B's genre rows are offered now (Off), next to A's chosen source rows
+  assert.deepEqual(genres.map((row) => [row.sourceKey, row.genre]), [
+    [kb, 'Drama'], [kb, 'Action'], [ka, 'Drama'], [ka, 'Comedy'],
+  ]);
+  assert.ok(genres.some((row) => row.key === `genre:${encodeURIComponent(kb)}:Action`));
+
+  // with no choice only the first source's genre rows exist
+  store.removeItem('stv.settings');
+  const legacy = availableHomeRows().filter((row) => row.kind === 'genre');
+  assert.ok(legacy.length > 0);
+  assert.ok(legacy.every((row) => row.sourceKey === kb));
+  assert.ok(!defaultHomeRowKeys().some((key) => key.startsWith(`genre:${encodeURIComponent(ka)}:`)));
+});
+
+test('saving keeps the rows of an addon that is away, each after the nearest earlier key still present', async () => {
+  reset();
+  const { homeRows, saveHomeRowKeys, chosenHomeRowKeys } = await load();
+  const { catalogKey } = await loadAddons();
+  const a1 = cat('a1');
+  const a2 = cat('a2');
+  const b1 = genreCat('b1', ['Drama']);
+  const b2 = cat('b2');
+  const a = addon('a', [a1, a2]);
+  const b = addon('b', [b1, b2]);
+  const [ka1, ka2, kb1, kb2] = [catalogKey(a, a1), catalogKey(a, a2), catalogKey(b, b1), catalogKey(b, b2)];
+  const gb = `genre:${encodeURIComponent(kb1)}:Drama`;
+  install(a, b);
+  settings({ homeRows: [ka1, kb1, ka2, gb, kb2] });
+  assert.deepEqual(keysOf(homeRows()), [ka1, kb1, ka2, gb, kb2]);
+  install(a); // B is uninstalled
+  assert.deepEqual(keysOf(homeRows()), [ka1, ka2]);
+  // the screen passes only what resolves, here reordered
+  saveHomeRowKeys([ka2, ka1]);
+  // Walking the stored list over [ka2, ka1]: ka1 is present (position 1); kb1 is away so it goes
+  // right after it, [ka2, ka1, kb1]; ka2 is present (position 0); gb is away so it goes after
+  // ka2, [ka2, gb, ka1, kb1]; kb2 is away so it goes after gb.
+  const expected = [ka2, gb, kb2, ka1, kb1];
+  assert.deepEqual(chosenHomeRowKeys(), expected);
+  install(a, b);
+  assert.deepEqual(keysOf(homeRows()), expected);
+});
+
+test('saving keeps a catalog that left its manifest, and drops everything else that is not on the screen', async () => {
+  reset();
+  const { homeRows, saveHomeRowKeys, chosenHomeRowKeys } = await load();
+  const { catalogKey } = await loadAddons();
+  const full = addon('a', [cat('one'), cat('two'), cat('three')]);
+  const [k1, k2, k3] = ['one', 'two', 'three'].map((id) => catalogKey(full, cat(id)));
+  install(full);
+  settings({ homeRows: [k1, k2, k3] });
+  install(addon('a', [cat('one'), cat('three')]));
+  saveHomeRowKeys([k3, k1]);
+  // k2 was after k1 in the stored list, so it stays after it
+  assert.deepEqual(chosenHomeRowKeys(), [k3, k1, k2]);
+  install(full);
+  assert.deepEqual(keysOf(homeRows()), [k3, k1, k2]);
+
+  // junk, duplicates, rows turned off and genre rows of an installed source that are not passed are dropped
+  const movies = genreCat('movies', ['Drama']);
+  const src = addon('s', [movies, cat('x'), cat('y')]);
+  install(src);
+  const [ks, kx, ky] = [movies, cat('x'), cat('y')].map((c) => catalogKey(src, c));
+  const drama = `genre:${encodeURIComponent(ks)}:Drama`;
+  const gone = catalogKey(addon('gone', []), cat('q')); // an addon that is away: kept, once
+  settings({ homeRows: [ks, 'junk', 5, null, ks, kx, drama, 'catalog:bad', gone, gone, 'genre:nope'] });
+  saveHomeRowKeys([ky, ks]);
+  assert.deepEqual(chosenHomeRowKeys(), [ky, ks, gone]);
+});
+
+test('with no stored choice saving stores exactly the keys, and setHomeRowKeys never keeps anything', async () => {
+  reset();
+  const { saveHomeRowKeys, setHomeRowKeys, chosenHomeRowKeys } = await load();
+  const { catalogKey } = await loadAddons();
+  const a = addon('a', [cat('one'), cat('two')]);
+  install(a);
+  const k1 = catalogKey(a, cat('one'));
+  const k2 = catalogKey(a, cat('two'));
+  saveHomeRowKeys([k2, k1]);
+  assert.deepEqual(chosenHomeRowKeys(), [k2, k1]);
+  const away = catalogKey(addon('away', []), cat('z'));
+  settings({ homeRows: [k1, away] });
+  setHomeRowKeys([k2]);
+  assert.deepEqual(chosenHomeRowKeys(), [k2]);
+});
+
+test('entries of a stored list that are not text are ignored', async () => {
+  reset();
+  const { homeRows, chosenHomeRowKeys, defaultHomeRowKeys } = await load();
+  install(addon('a', [cat('one'), cat('two')]));
+  settings({ homeRows: [null, 5, {}, []] });
+  assert.equal(chosenHomeRowKeys(), null);
+  assert.deepEqual(keysOf(homeRows()), defaultHomeRowKeys());
+  settings({ homeRows: [null, 'nonsense'] });
+  assert.deepEqual(chosenHomeRowKeys(), ['nonsense']);
+  assert.deepEqual(homeRows(), []);
+  settings({ homeRows: [null, 'x', 5, 'y', {}, 'z', []] });
+  assert.deepEqual(chosenHomeRowKeys(), ['x', 'y', 'z']);
+});
+
+test('addonIsOffHome: a new addon is off Home only when a choice is stored and none of its catalogs is in it', async () => {
+  reset();
+  const { addonIsOffHome, chosenHomeRowKeys } = await load();
+  const { catalogKey } = await loadAddons();
+  const a = addon('a', [cat('one'), cat('two')]);
+  const b = addon('b', [cat('three')]);
+  const empty = addon('empty', []);
+  const dead = addon('dead', [{ id: 'd', type: 'movie', name: 'D', extra: [{ name: 'genre', isRequired: true }] }]);
+  install(a, b, empty, dead);
+  assert.equal(addonIsOffHome(a), false); // no choice stored
+  settings({ homeRows: [catalogKey(b, cat('three'))] });
+  assert.deepEqual(chosenHomeRowKeys(), [catalogKey(b, cat('three'))]);
+  assert.equal(addonIsOffHome(a), true);
+  assert.equal(addonIsOffHome(b), false);
+  assert.equal(addonIsOffHome(empty), false);
+  assert.equal(addonIsOffHome(dead), false);
+  settings({ homeRows: [catalogKey(b, cat('three')), catalogKey(a, cat('two'))] });
+  assert.equal(addonIsOffHome(a), false); // one of its catalogs is chosen
 });

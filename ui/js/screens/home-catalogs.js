@@ -9,7 +9,7 @@ import { el, toast } from '../ui.js';
 import { Nav } from '../nav.js';
 import { icon } from '../icons.js';
 import {
-  availableHomeRows, homeRows, chosenHomeRows, setHomeRowKeys,
+  availableHomeRows, homeRows, chosenHomeRows, saveHomeRowKeys,
 } from '../home-rows.js';
 
 export async function render() {
@@ -44,7 +44,7 @@ export async function render() {
       const source = orphan && available.find((row) => row.key === orphan.sourceKey);
       if (source) toast(`Genre rows are off: turn on ${source.title} to show them`);
     }
-    setHomeRowKeys(kept);
+    saveHomeRowKeys(kept);
     return kept;
   }
 

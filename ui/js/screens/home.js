@@ -21,6 +21,10 @@ import { trailerPreviews, playTrailer } from '../trailer.js';
 const HERO_DEBOUNCE_MS = 250;
 const FADE_MS = 180;
 const LOGO_WAIT_MS = 800;
+// Catalogs asked for at once. The default Home has thirteen rows to fetch and
+// always asked for them together; a longer chosen list waits its turn, top
+// rows first, so no request sits in a queue while its timeout runs.
+const MAX_LOADING = 13;
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -265,13 +269,21 @@ export async function render({ router }) {
 
   // A catalog or genre row: its place on Home is taken at once, its titles
   // arrive later. A row that comes back empty or fails leaves Home.
-  let loading = 0;
+  let loading = 0; // rows not settled yet, asked for or still waiting
+  let asking = 0;
+  const waiting = [];
+  function askNext() {
+    while (asking < MAX_LOADING && waiting.length) {
+      asking++;
+      waiting.shift()().then(() => { asking--; askNext(); });
+    }
+  }
   function catalogSection({ addon, catalog, genre, title: name, homeSub }) {
     const title = el('h2', { class: 'row-title', text: name }, el('span', { class: 'row-sub', text: homeSub }));
     const row = el('div', { class: 'meta-row' }, el('div', { class: 'empty-note', text: 'Loading…' }));
     const sec = section(title, row);
     loading++;
-    getCatalog(addon, catalog.type, catalog.id, { genre })
+    waiting.push(() => getCatalog(addon, catalog.type, catalog.id, { genre })
       .then((metas) => {
         row.innerHTML = '';
         metas.slice(0, 25).forEach((meta) => {
@@ -288,7 +300,7 @@ export async function render({ router }) {
         if (!filled) sec.remove();
         loading--;
         rowSettled();
-      });
+      }));
     return sec;
   }
 
@@ -320,6 +332,7 @@ export async function render({ router }) {
     const sec = row.key === CONTINUE_WATCHING ? continueWatchingSection() : catalogSection(row);
     if (sec) rows.append(sec);
   }
+  askNext();
 
   if (!rows.children.length) {
     // With catalogs installed the chosen rows are the reason; without any,
