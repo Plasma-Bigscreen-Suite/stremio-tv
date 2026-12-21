@@ -124,3 +124,317 @@ test('the choice is a shared setting and leaves the others alone', async () => {
   // and it is not per profile
   assert.equal(store.getItem('stv.p.p1.homeRows'), null);
 });
+
+// ---- further cases ----------------------------------------------------------
+
+const genreCat = (id, options, extra = {}) => ({
+  id, type: 'movie', name: id.toUpperCase(), extra: [{ name: 'genre', options }], ...extra,
+});
+const keysOf = (rows) => rows.map((row) => row.key);
+const reset = () => { store.clear(); };
+
+test('default cap: catalogs that need a genre and offer none are not rows and use no slot', async () => {
+  reset();
+  const { availableHomeRows, defaultHomeRowKeys, homeRows } = await load();
+  const dead = [
+    { id: 'd1', type: 'movie', name: 'D1', extra: [{ name: 'genre', isRequired: true }] },
+    { id: 'd2', type: 'movie', name: 'D2', extraRequired: ['genre'], extraSupported: ['genre'] },
+    { id: 'd3', type: 'series', name: 'D3', extra: [{ name: 'genre', isRequired: true, options: [] }] },
+  ];
+  const live = Array.from({ length: 10 }, (_, i) => cat('r' + i));
+  install(addon('a', [...dead, ...live]));
+  const available = availableHomeRows();
+  assert.deepEqual(available.filter((row) => row.kind === 'catalog').map((row) => row.catalog.id),
+    live.map((c) => c.id));
+  assert.ok(!titles(available).some((t) => ['D1', 'D2', 'D3'].includes(t)));
+  assert.equal(defaultHomeRowKeys().length, 1 + 8);
+  assert.deepEqual(titles(homeRows()), ['Continue Watching', 'R0', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7']);
+});
+
+test('a catalog that requires a genre and offers options is a row opening on its first option', async () => {
+  reset();
+  const { availableHomeRows } = await load();
+  install(addon('a', [
+    { id: 'year', type: 'movie', name: 'Year', extra: [{ name: 'genre', isRequired: true, options: ['2024', '2023'] }] },
+    { id: 'old', type: 'series', name: 'Old', extraRequired: ['genre'], extraSupported: ['genre'], genres: ['1999', '1998'] },
+  ]));
+  const rows = availableHomeRows().filter((row) => row.kind === 'catalog');
+  assert.equal(rows[0].genre, '2024');
+  assert.equal(rows[0].homeSub, 'movie · 2024 · A');
+  assert.equal(rows[0].sub, 'movie · A');
+  assert.equal(rows[1].genre, '1999');
+  assert.equal(rows[1].homeSub, 'series · 1999 · A');
+  assert.equal(rows[1].sub, 'series · A');
+});
+
+test('a catalog that requires a non-genre extra is not a row', async () => {
+  reset();
+  const { availableHomeRows } = await load();
+  install(addon('a', [
+    { id: 's', type: 'movie', name: 'S', extra: [{ name: 'search', isRequired: true }] },
+    { id: 'sg', type: 'movie', name: 'SG', extra: [{ name: 'genre', isRequired: true, options: ['X'] }, { name: 'search', isRequired: true }] },
+    cat('ok'),
+  ]));
+  assert.deepEqual(titles(availableHomeRows()), ['Continue Watching', 'OK']);
+});
+
+test('missing settings, an empty list and non-array values all give the same default', async () => {
+  reset();
+  const { homeRows, defaultHomeRowKeys } = await load();
+  install(addon('a', Array.from({ length: 10 }, (_, i) => cat('c' + i))));
+  const expected = defaultHomeRowKeys();
+  assert.equal(expected.length, 9);
+  assert.deepEqual(keysOf(homeRows()), expected);
+  for (const value of [[], 'x', '', 5, 0, {}, { a: 1 }, null, true, false]) {
+    settings({ homeRows: value });
+    assert.deepEqual(keysOf(homeRows()), expected, JSON.stringify(value));
+  }
+  store.setItem('stv.settings', '{not json');
+  assert.deepEqual(keysOf(homeRows()), expected);
+});
+
+test('an explicit list is not capped at eight', async () => {
+  reset();
+  const { homeRows } = await load();
+  const { catalogKey } = await loadAddons();
+  const catalogs = Array.from({ length: 12 }, (_, i) => cat('c' + i));
+  const a = addon('a', catalogs);
+  install(a);
+  const keys = catalogs.map((c) => catalogKey(a, c)).reverse();
+  settings({ homeRows: keys });
+  assert.deepEqual(keysOf(homeRows()), keys);
+  assert.equal(homeRows().length, 12);
+});
+
+test('malformed entries in an explicit list are skipped and duplicates keep the first place', async () => {
+  reset();
+  const { homeRows, CONTINUE_WATCHING } = await load();
+  const { catalogKey } = await loadAddons();
+  const a = addon('a', [cat('one'), cat('two')]);
+  install(a);
+  const one = catalogKey(a, cat('one'));
+  const two = catalogKey(a, cat('two'));
+  settings({ homeRows: [
+    null, 7, {}, [], '', 'catalog:', 'catalog:a:b', 'catalog:%E0%A4%A:movie:x', 'genre:', 'genre:x:y', 'builtin:other',
+    two, one, CONTINUE_WATCHING, one, two, CONTINUE_WATCHING,
+  ] });
+  let rows;
+  assert.doesNotThrow(() => { rows = homeRows(); });
+  assert.deepEqual(keysOf(rows), [two, one, CONTINUE_WATCHING]);
+});
+
+test('a genre key needs its source key; the source may come later and the genre keeps its place', async () => {
+  reset();
+  const { homeRows } = await load();
+  const { catalogKey } = await loadAddons();
+  const movies = genreCat('movies', ['Drama', 'Action']);
+  const a = addon('a', [movies, cat('other')]);
+  install(a);
+  const src = catalogKey(a, movies);
+  const drama = `genre:${encodeURIComponent(src)}:Drama`;
+  const other = catalogKey(a, cat('other'));
+  settings({ homeRows: [drama, other] });
+  assert.deepEqual(keysOf(homeRows()), [other]);
+  settings({ homeRows: [drama, other, src] });
+  assert.deepEqual(keysOf(homeRows()), [drama, other, src]);
+});
+
+test('a genre key the source no longer offers is skipped', async () => {
+  reset();
+  const { homeRows } = await load();
+  const { catalogKey } = await loadAddons();
+  const before = addon('a', [genreCat('movies', ['Drama', 'Action'])]);
+  install(before);
+  const src = catalogKey(before, before.manifest.catalogs[0]);
+  const drama = `genre:${encodeURIComponent(src)}:Drama`;
+  const action = `genre:${encodeURIComponent(src)}:Action`;
+  settings({ homeRows: [src, drama, action] });
+  assert.deepEqual(keysOf(homeRows()), [src, drama, action]);
+  install(addon('a', [genreCat('movies', ['Action'])]));
+  assert.deepEqual(keysOf(homeRows()), [src, action]);
+});
+
+test('a genre key built from a catalog that is not the genre source is skipped', async () => {
+  reset();
+  const { homeRows } = await load();
+  const { catalogKey } = await loadAddons();
+  const first = genreCat('first', ['Drama']);
+  const second = genreCat('second', ['Drama']);
+  const a = addon('a', [first, second]);
+  install(a);
+  const k1 = catalogKey(a, first);
+  const k2 = catalogKey(a, second);
+  const orphan = `genre:${encodeURIComponent(k2)}:Drama`;
+  const real = `genre:${encodeURIComponent(k1)}:Drama`;
+  settings({ homeRows: [k1, k2, orphan, real] });
+  assert.deepEqual(keysOf(homeRows()), [k1, k2, real]);
+});
+
+test('a genre source beyond the default eight: default keeps the genre rows, a chosen list needs the source', async () => {
+  reset();
+  const { homeRows, availableHomeRows, defaultHomeRowKeys, chosenHomeRows } = await load();
+  const { catalogKey } = await loadAddons();
+  const movies = genreCat('movies', ['Drama', 'Comedy']);
+  const a = addon('a', [...Array.from({ length: 9 }, (_, i) => cat('s' + i, 'series')), movies]);
+  install(a);
+  const src = catalogKey(a, movies);
+  const genreKeys = availableHomeRows().filter((row) => row.kind === 'genre').map((row) => row.key);
+  assert.equal(genreKeys.length, 2);
+  const rows = homeRows();
+  assert.ok(!keysOf(rows).includes(src));
+  assert.deepEqual(titles(rows), ['Continue Watching', 'S0', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'Drama', 'Comedy']);
+  assert.deepEqual(keysOf(chosenHomeRows(defaultHomeRowKeys())), keysOf(rows).filter((k) => !genreKeys.includes(k)));
+  assert.deepEqual(titles(chosenHomeRows([...defaultHomeRowKeys(), src])).slice(-3), ['Drama', 'Comedy', 'MOVIES']);
+  assert.ok(keysOf(chosenHomeRows([...defaultHomeRowKeys(), src])).includes(src));
+});
+
+test('genre rows: labels, fixed order, and which catalog is the source', async () => {
+  reset();
+  const { availableHomeRows } = await load();
+  const series = { id: 'ser', type: 'series', name: 'Ser', extra: [{ name: 'genre', options: ['Drama'] }] };
+  const needs = genreCat('needs', ['Drama'], { extra: [{ name: 'genre', isRequired: true, options: ['Drama'] }] });
+  const movies = genreCat('movies', ['Sci-Fi', 'Western', 'Thriller', 'Drama', 'Comedy']);
+  install(addon('a', [series, needs, movies]));
+  const genres = availableHomeRows().filter((row) => row.kind === 'genre');
+  assert.deepEqual(genres.map((row) => row.genre), ['Drama', 'Comedy', 'Thriller', 'Sci-Fi']);
+  for (const row of genres) {
+    assert.equal(row.homeSub, 'movie · A');
+    assert.equal(row.sub, 'movie · A · from MOVIES');
+    assert.equal(row.catalog.id, 'movies');
+  }
+});
+
+test('an uninstalled addon is skipped and a reinstall restores its place with the new addon object', async () => {
+  reset();
+  const { homeRows } = await load();
+  const { catalogKey } = await loadAddons();
+  const a = addon('a', [cat('one')]);
+  const b = addon('b', [cat('two')]);
+  const c = addon('c', [cat('three')]);
+  install(a, b, c);
+  const keys = [catalogKey(c, cat('three')), catalogKey(b, cat('two')), catalogKey(a, cat('one'))];
+  settings({ homeRows: keys });
+  assert.deepEqual(titles(homeRows()), ['THREE', 'TWO', 'ONE']);
+  install(a, c);
+  assert.deepEqual(titles(homeRows()), ['THREE', 'ONE']);
+  const b2 = { transportUrl: 'https://moved.example/b/manifest.json', manifest: b.manifest };
+  install(a, c, b2);
+  const rows = homeRows();
+  assert.deepEqual(keysOf(rows), keys);
+  assert.equal(rows[1].addon.transportUrl, 'https://moved.example/b/manifest.json');
+});
+
+test('a catalog that leaves its manifest is skipped and comes back when it returns', async () => {
+  reset();
+  const { homeRows } = await load();
+  const { catalogKey } = await loadAddons();
+  const full = addon('a', [cat('one'), cat('two'), cat('three')]);
+  install(full);
+  const keys = ['one', 'two', 'three'].map((id) => catalogKey(full, cat(id)));
+  settings({ homeRows: keys });
+  install(addon('a', [cat('one'), cat('three')]));
+  assert.deepEqual(titles(homeRows()), ['ONE', 'THREE']);
+  install(full);
+  assert.deepEqual(keysOf(homeRows()), keys);
+});
+
+test('identical catalog ids across addons and across types are distinct; a doubled listing is one row', async () => {
+  reset();
+  const { availableHomeRows, homeRows } = await load();
+  const { catalogKey } = await loadAddons();
+  const a = addon('a', [cat('top'), cat('top', 'series'), cat('top')]);
+  const b = addon('b', [cat('top')]);
+  install(a, b);
+  const rows = availableHomeRows().filter((row) => row.kind === 'catalog');
+  assert.equal(rows.length, 3);
+  assert.equal(new Set(keysOf(rows)).size, 3);
+  assert.deepEqual(rows.map((row) => row.sub), ['movie · A', 'series · A', 'movie · B']);
+  const keys = [catalogKey(b, cat('top')), catalogKey(a, cat('top', 'series')), catalogKey(a, cat('top'))];
+  settings({ homeRows: keys });
+  assert.deepEqual(keysOf(homeRows()), keys);
+});
+
+test('ids with colons, slashes, spaces, percent signs and unicode round-trip through the key', async () => {
+  reset();
+  const { homeRows } = await load();
+  const { catalogKey, parseCatalogKey } = await loadAddons();
+  const odd = { id: 'x:y/z %41 ü 日本', type: 'movie', name: 'Odd' };
+  const a = { transportUrl: 'https://odd.example/manifest.json', manifest: { id: 'org:a/b c%d é', name: 'Odd', catalogs: [odd, cat('plain')] } };
+  install(a);
+  const key = catalogKey(a, odd);
+  assert.deepEqual(parseCatalogKey(key), { addonId: 'org:a/b c%d é', type: 'movie', id: 'x:y/z %41 ü 日本' });
+  settings({ homeRows: [key] });
+  const rows = homeRows();
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].catalog, odd);
+  assert.equal(rows[0].key, key);
+});
+
+test('an addon without a name or catalogs, and a catalog without a name, do not break the rows', async () => {
+  reset();
+  const { availableHomeRows, homeRows } = await load();
+  install(
+    { transportUrl: 'https://n.example/manifest.json', manifest: { id: 'noname', catalogs: [{ id: 'bare', type: 'movie' }] } },
+    { transportUrl: 'https://c.example/manifest.json', manifest: { id: 'nocatalogs', name: 'NC' } },
+  );
+  let rows;
+  assert.doesNotThrow(() => { rows = availableHomeRows(); });
+  assert.deepEqual(titles(rows), ['Continue Watching', 'bare']);
+  assert.equal(rows[1].sub, 'movie');
+  assert.equal(rows[1].homeSub, 'movie');
+  for (const row of rows.filter((r) => r.kind === 'catalog')) assert.ok(!`${row.title}${row.sub}${row.homeSub}`.includes('undefined'));
+  assert.deepEqual(titles(homeRows()), ['Continue Watching', 'bare']);
+});
+
+test('an explicit list in which nothing resolves is empty, and the stored list is kept', async () => {
+  reset();
+  const { homeRows, chosenHomeRowKeys } = await load();
+  install(addon('a', [cat('one')]));
+  const stored = ['catalog:gone:movie:x', 'junk', 'genre:a:b'];
+  settings({ homeRows: stored });
+  assert.deepEqual(homeRows(), []);
+  assert.deepEqual(chosenHomeRowKeys(), stored);
+});
+
+test('the choice is the same under every profile and a write under one is seen from the other', async () => {
+  reset();
+  const { homeRows, chosenHomeRowKeys, setHomeRowKeys } = await load();
+  const { Profiles } = await import('../../ui/js/storage.js');
+  const { catalogKey } = await loadAddons();
+  const a = addon('a', [cat('one'), cat('two')]);
+  install(a);
+  const one = catalogKey(a, cat('one'));
+  const two = catalogKey(a, cat('two'));
+  const first = Profiles.active().id;
+  try {
+    setHomeRowKeys([two, one]);
+    const second = Profiles.add('Second');
+    Profiles.setActive(second.id);
+    assert.equal(Profiles.active().id, second.id);
+    assert.deepEqual(chosenHomeRowKeys(), [two, one]);
+    assert.deepEqual(keysOf(homeRows()), [two, one]);
+    setHomeRowKeys([one]);
+    Profiles.setActive(first);
+    assert.equal(Profiles.active().id, first);
+    assert.deepEqual(chosenHomeRowKeys(), [one]);
+    assert.deepEqual(keysOf(homeRows()), [one]);
+    assert.ok(![...Array(store.length).keys()].some((i) => /^stv\.p\..*homeRows/.test(store.key(i))));
+  } finally {
+    Profiles.setActive(first);
+  }
+});
+
+test('a saved choice reads back in order from storage and from a re-imported module', async () => {
+  reset();
+  const { setHomeRowKeys } = await load();
+  install(addon('a', [cat('one'), cat('two')]));
+  settings({ subtitleSize: 150, trailerPreviews: 'off' });
+  const keys = ['catalog:a:movie:two', 'builtin:continue-watching', 'catalog:a:movie:one'];
+  setHomeRowKeys(keys);
+  const saved = JSON.parse(store.getItem('stv.settings'));
+  assert.deepEqual(saved.homeRows, keys);
+  assert.equal(saved.subtitleSize, 150);
+  assert.equal(saved.trailerPreviews, 'off');
+  const again = await import('../../ui/js/home-rows.js?reimport');
+  assert.deepEqual(again.chosenHomeRowKeys(), keys);
+});

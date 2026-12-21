@@ -4,7 +4,8 @@
 // to a profile, and survives an addon's URL changing.
 //
 // No choice (a missing or empty list) keeps Home as it always was: Continue
-// Watching, then the first eight browsable catalogs in addon and manifest order.
+// Watching, then the first eight browsable catalogs in addon and manifest order,
+// then the genre rows.
 
 import { Storage } from './storage.js';
 import {
@@ -29,24 +30,43 @@ function genreSource() {
     && catalogSupportsExtra(catalog, 'genre') && !catalogRequiredExtra(catalog).length) || null;
 }
 
-// Every row Home could show right now: the built-in rows, then each browsable
-// catalog in addon and manifest order, then the genre rows of the catalog above.
+// A catalog as a Home row. A catalog that needs a genre (Cinemeta's "New" by
+// year) opens on its first option, the newest year; one that needs a genre and
+// offers none can never be fetched, so it is not a row at all.
+function catalogRow({ addon, catalog }) {
+  const needsGenre = catalogRequiredExtra(catalog).includes('genre');
+  const genre = needsGenre ? genreOptions(catalog)[0] : undefined;
+  if (needsGenre && !genre) return null;
+  return {
+    key: catalogKey(addon, catalog),
+    kind: 'catalog',
+    addon,
+    catalog,
+    genre,
+    title: catalog.name || catalog.id,
+    sub: [catalog.type, addon.manifest.name].filter(Boolean).join(' · '),
+    homeSub: [catalog.type, genre, addon.manifest.name].filter(Boolean).join(' · '),
+  };
+}
+
+// Every row Home could show right now: the built-in rows, then each catalog
+// that can be fetched, in addon and manifest order, then the genre rows of the
+// catalog above. `sub` describes a row in Settings, `homeSub` beside its title
+// on Home. A manifest that lists the same catalog twice gets one row.
 export function availableHomeRows() {
-  const rows = [
-    ...BUILTIN_ROWS,
-    ...browsableCatalogs().map(({ addon, catalog }) => ({
-      key: catalogKey(addon, catalog),
-      kind: 'catalog',
-      addon,
-      catalog,
-      title: catalog.name || catalog.id,
-      sub: `${catalog.type} · ${addon.manifest.name}`,
-    })),
-  ];
+  const rows = [...BUILTIN_ROWS];
+  const keys = new Set(rows.map((row) => row.key));
+  for (const entry of browsableCatalogs()) {
+    const row = catalogRow(entry);
+    if (!row || keys.has(row.key)) continue;
+    keys.add(row.key);
+    rows.push(row);
+  }
   const source = genreSource();
   if (source) {
     const sourceKey = catalogKey(source.addon, source.catalog);
     const offered = genreOptions(source.catalog);
+    const where = [source.catalog.type, source.addon.manifest.name].filter(Boolean).join(' · ');
     for (const genre of GENRE_ROWS.filter((name) => offered.includes(name))) {
       rows.push({
         key: `genre:${encodeURIComponent(sourceKey)}:${encodeURIComponent(genre)}`,
@@ -56,7 +76,8 @@ export function availableHomeRows() {
         catalog: source.catalog,
         genre,
         title: genre,
-        sub: `${source.catalog.type} · ${source.addon.manifest.name} · from ${source.catalog.name || source.catalog.id}`,
+        sub: `${where} · from ${source.catalog.name || source.catalog.id}`,
+        homeSub: where,
       });
     }
   }
@@ -80,18 +101,30 @@ export function defaultHomeRowKeys() {
   ];
 }
 
-// Home's rows, in order. Keys that no longer resolve (the addon was removed,
-// the catalog left its manifest, a hand-edited typo) are skipped; the rest keep
-// the chosen order. Settings → Home catalogs turns a genre row off with the
-// catalog it queries.
-export function homeRows() {
+// The rows a list of keys stands for, in its order. Keys that do not resolve
+// (the addon was removed, the catalog left its manifest, a hand-edited typo)
+// and repeats are skipped. In a chosen list a genre row also needs the catalog
+// it queries: without that catalog it is skipped, wherever the two sit.
+function resolveRows(keys, chosen) {
   const byKey = new Map(availableHomeRows().map((row) => [row.key, row]));
-  const rows = [];
-  for (const key of chosenHomeRowKeys() || defaultHomeRowKeys()) {
+  const rows = new Map();
+  for (const key of keys) {
     const row = byKey.get(key);
-    if (row && !rows.some((r) => r.key === row.key)) rows.push(row);
+    if (row && !rows.has(row.key)) rows.set(row.key, row);
   }
-  return rows;
+  return [...rows.values()].filter((row) => !chosen || row.kind !== 'genre' || rows.has(row.sourceKey));
+}
+
+// Home's rows, in order. With no choice the genre rows show whether or not
+// their catalog is among the first eight, as they always did.
+export function homeRows() {
+  const chosen = chosenHomeRowKeys();
+  return chosen ? resolveRows(chosen, true) : resolveRows(defaultHomeRowKeys(), false);
+}
+
+// What Home would show if these keys were the stored choice.
+export function chosenHomeRows(keys) {
+  return resolveRows(keys, true);
 }
 
 export function setHomeRowKeys(keys) {

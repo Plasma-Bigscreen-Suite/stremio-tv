@@ -10,8 +10,8 @@
 
 import { el, metaCard, toast, titleArt, factsRow, nextEpisodeLine } from '../ui.js';
 import { Storage } from '../storage.js';
-import { getCatalog, catalogRequiredExtra, genreOptions } from '../addons.js';
-import { CONTINUE_WATCHING, homeRows, chosenHomeRowKeys } from '../home-rows.js';
+import { getCatalog } from '../addons.js';
+import { CONTINUE_WATCHING, homeRows, availableHomeRows } from '../home-rows.js';
 import { playFlow, resumeFlow, resumesSavedStream } from '../streams.js';
 import { Nav } from '../nav.js';
 import { icon, iconSvg } from '../icons.js';
@@ -120,11 +120,9 @@ export async function render({ router }) {
     }
   }
 
-  rows.addEventListener('focusin', (e) => {
-    const card = e.target.closest?.('.meta-card');
-    if (!card) return;
-    // Below the first row: hide the hero (and keep its buttons out of reach)
-    // so the rows get the whole screen. The hero only describes row one.
+  // Below the first row: hide the hero (and keep its buttons out of reach)
+  // so the rows get the whole screen. The hero only describes row one.
+  function cardFocused(card) {
     const browsing = card.closest('.row-section') !== rows.querySelector('.row-section');
     root.classList.toggle('browsing', browsing);
     heroContent.inert = browsing;
@@ -133,6 +131,10 @@ export async function render({ router }) {
     clearTimeout(hero.timer);
     if (!hero.card) showHero(card); // first fill: no wait
     else hero.timer = setTimeout(() => showHero(card), HERO_DEBOUNCE_MS);
+  }
+  rows.addEventListener('focusin', (e) => {
+    const card = e.target.closest?.('.meta-card');
+    if (card) cardFocused(card);
   });
 
   async function fullMeta() {
@@ -168,8 +170,10 @@ export async function render({ router }) {
 
   // Down from the hero buttons goes back to the card the hero describes,
   // not whichever card happens to sit under the button.
+  let touched = false; // a key has been pressed on this Home (see rowSettled)
   function heroKeys(e) {
     if (!root.isConnected) { Nav.popKeyHandler(heroKeys); return false; }
+    touched = true;
     if (e.key !== 'ArrowDown' || !heroContent.contains(document.activeElement)) return false;
     if (!hero.card || !hero.card.isConnected) return false;
     Nav.focus(hero.card);
@@ -259,49 +263,17 @@ export async function render({ router }) {
     return section(el('h2', { class: 'row-title', text: 'Continue Watching' }), row);
   }
 
-  // Catalogs that need a genre (Cinemeta's "New" by year) open on their
-  // first option, the newest year.
-  function catalogSpec({ addon, catalog }) {
-    const needsGenre = catalogRequiredExtra(catalog).includes('genre');
-    const genre = needsGenre ? genreOptions(catalog)[0] : undefined;
-    if (needsGenre && !genre) return null;
-    return { addon, catalog, genre, title: catalog.name || catalog.id,
-      sub: [catalog.type, genre, addon.manifest.name].filter(Boolean).join(' · ') };
-  }
-
-  // The rows chosen in Settings → Home catalogs, in that order. With no choice
-  // stored, home-rows.js keeps the old shape (Continue Watching, first eight).
-  const specs = [];
-  let hasContinueWatching = false;
-  for (const row of homeRows()) {
-    if (row.key === CONTINUE_WATCHING) {
-      const sec = continueWatchingSection();
-      if (sec) { rows.append(sec); hasContinueWatching = true; }
-      continue;
-    }
-    if (row.kind === 'genre') {
-      specs.push({ addon: row.addon, catalog: row.catalog, genre: row.genre, title: row.title, sub: row.sub });
-      continue;
-    }
-    const spec = catalogSpec(row);
-    if (spec) specs.push(spec);
-  }
-
-  if (!specs.length && !hasContinueWatching) {
-    rows.append(el('div', { class: 'empty-note', text: chosenHomeRowKeys()
-      ? 'Nothing to show. Choose rows in Settings → Home catalogs, or start watching something.'
-      : 'No catalogs yet. Go to Add-ons (left menu) and install Cinemeta or your AIOStreams addon.' }));
-  }
-
-  for (const { addon, catalog, genre, title: name, sub } of specs) {
-    const title = el('h2', { class: 'row-title', text: name }, el('span', { class: 'row-sub', text: sub }));
+  // A catalog or genre row: its place on Home is taken at once, its titles
+  // arrive later. A row that comes back empty or fails leaves Home.
+  let loading = 0;
+  function catalogSection({ addon, catalog, genre, title: name, homeSub }) {
+    const title = el('h2', { class: 'row-title', text: name }, el('span', { class: 'row-sub', text: homeSub }));
     const row = el('div', { class: 'meta-row' }, el('div', { class: 'empty-note', text: 'Loading…' }));
     const sec = section(title, row);
-    rows.append(sec);
+    loading++;
     getCatalog(addon, catalog.type, catalog.id, { genre })
       .then((metas) => {
         row.innerHTML = '';
-        if (!metas.length) { sec.remove(); return; }
         metas.slice(0, 25).forEach((meta) => {
           const card = metaCard(meta, {
             onSelect: () => router.push('detail', { type: meta.type || catalog.type, id: meta.id, preview: meta }),
@@ -309,8 +281,52 @@ export async function render({ router }) {
           card._type = catalog.type;
           row.append(card);
         });
+        return metas.length > 0;
       })
-      .catch(() => sec.remove());
+      .catch(() => false)
+      .then((filled) => {
+        if (!filled) sec.remove();
+        loading--;
+        rowSettled();
+      });
+    return sec;
+  }
+
+  // A row has filled or left. Rows above the focused card may have appeared
+  // or gone, so which row is first (the hero's) is worked out again.
+  function rowSettled() {
+    if (!loading && !rows.children.length) {
+      rows.append(el('div', { class: 'empty-note', text: 'Nothing to show right now: the catalogs on Home are empty or could not be reached. '
+        + 'Check the connection, or choose other rows in Settings → Home catalogs.' }));
+    }
+    if (!root.isConnected || root.classList.contains('hidden') || root.classList.contains('previewing')) return;
+    const card = document.activeElement?.closest?.('.meta-card');
+    if (!card || !rows.contains(card)) return;
+    // Home opens on its top row: until a key is pressed, focus moves up to a
+    // row that arrives above the one it started on.
+    const top = rows.querySelector('.meta-card');
+    if (!touched && top.closest('.row-section') !== card.closest('.row-section') && Nav.inTopScope(top)) {
+      Nav.focus(top);
+      return;
+    }
+    cardFocused(card);
+    Nav.reveal(card);
+  }
+
+  // The rows chosen in Settings → Home catalogs, each in its chosen place,
+  // whatever order the catalogs answer in. With no choice stored, home-rows.js
+  // keeps the old shape (Continue Watching, first eight, genre rows).
+  for (const row of homeRows()) {
+    const sec = row.key === CONTINUE_WATCHING ? continueWatchingSection() : catalogSection(row);
+    if (sec) rows.append(sec);
+  }
+
+  if (!rows.children.length) {
+    // With catalogs installed the chosen rows are the reason; without any,
+    // choosing rows would not help.
+    rows.append(el('div', { class: 'empty-note', text: availableHomeRows().some((row) => row.kind === 'catalog')
+      ? 'Nothing to show. Choose rows in Settings → Home catalogs, or start watching something.'
+      : 'No catalogs yet. Go to Add-ons (left menu) and install Cinemeta or your AIOStreams addon.' }));
   }
 
   return root;

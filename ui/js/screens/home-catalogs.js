@@ -9,7 +9,7 @@ import { el, toast } from '../ui.js';
 import { Nav } from '../nav.js';
 import { icon } from '../icons.js';
 import {
-  availableHomeRows, homeRows, setHomeRowKeys,
+  availableHomeRows, homeRows, chosenHomeRows, setHomeRowKeys,
 } from '../home-rows.js';
 
 export async function render() {
@@ -28,21 +28,24 @@ export async function render() {
 
   const available = availableHomeRows();
 
-  // Rows on Home in their chosen order, then every other row in addon order.
-  // With no choice stored this starts from what Home shows today.
-  function orderedRows() {
-    const shown = homeRows();
-    const shownKeys = new Set(shown.map((row) => row.key));
-    return [...shown, ...available.filter((row) => !shownKeys.has(row.key))];
-  }
-
+  // Stores a choice as Home will show it and returns it, or null when it would
+  // leave Home empty. The first change to a Home nobody
+  // has arranged can leave genre rows without their catalog (the default shows
+  // them even when that catalog is past the first eight): they go off, and the
+  // screen says so.
   function save(keys) {
-    if (!keys.length) {
+    const kept = chosenHomeRows(keys).map((row) => row.key);
+    if (!kept.length) {
       toast('Home needs at least one row', 'error');
-      return false;
+      return null;
     }
-    setHomeRowKeys(keys);
-    return true;
+    if (kept.length < keys.length) {
+      const orphan = available.find((row) => row.kind === 'genre' && keys.includes(row.key) && !kept.includes(row.key));
+      const source = orphan && available.find((row) => row.key === orphan.sourceKey);
+      if (source) toast(`Genre rows are off: turn on ${source.title} to show them`);
+    }
+    setHomeRowKeys(kept);
+    return kept;
   }
 
   // Moving or turning a row on sends it somewhere else in the list. Focus stays
@@ -69,11 +72,14 @@ export async function render() {
   }
 
   function draw() {
+    // Rows on Home in their chosen order, then every other row in addon order.
+    // With no choice stored this starts from what Home shows today.
     const shown = homeRows();
     const shownKeys = new Set(shown.map((row) => row.key));
+    const order = [...shown, ...available.filter((row) => !shownKeys.has(row.key))];
     introCount.textContent = `${shown.length} of ${available.length} rows on Home.`;
     list.replaceChildren();
-    for (const row of orderedRows()) {
+    for (const row of order) {
       const on = shownKeys.has(row.key);
       const pill = el('span', { class: on ? 'toggle-pill on' : 'toggle-pill', text: on ? 'On' : 'Off' });
       const main = el('button', { class: 'focusable home-row-main', 'data-key': row.key },
@@ -82,16 +88,13 @@ export async function render() {
           el('div', { class: 'li-sub', text: row.sub })),
         pill);
       main.addEventListener('click', () => {
-        const keys = homeRows().map((r) => r.key);
-        const order = orderedRows();
-        const at = order.findIndex((r) => r.key === row.key);
-        const next = at >= 0 ? (order[at + 1] || order[at - 1]) || row : row;
+        const keys = shown.map((r) => r.key);
+        // A genre row cannot outlive the catalog it queries.
+        const derived = new Set(on ? available
+          .filter((r) => r.kind === 'genre' && r.sourceKey === row.key)
+          .map((r) => r.key) : []);
         let after;
         if (on) {
-          // A genre row cannot outlive the catalog it queries.
-          const derived = new Set(available
-            .filter((r) => r.kind === 'genre' && r.sourceKey === row.key)
-            .map((r) => r.key));
           after = keys.filter((key) => key !== row.key && !derived.has(key));
         } else {
           if (row.kind === 'genre' && !keys.includes(row.sourceKey)) {
@@ -101,20 +104,28 @@ export async function render() {
           }
           after = [...keys, row.key];
         }
-        if (!save(after)) return;
-        pendingFocus = { key: next.key, part: 'main', index: Math.max(0, at) };
+        const kept = save(after);
+        if (!kept) return;
+        // Focus goes to the next row that stays where it is: not to a genre
+        // row that went off along with this one.
+        const at = order.findIndex((r) => r.key === row.key);
+        const stays = (r) => shownKeys.has(r.key) === kept.includes(r.key);
+        const next = order.slice(at + 1).find(stays) || order.slice(0, at).reverse().find(stays) || row;
+        pendingFocus = { key: next.key, part: 'main', index: at };
         draw();
       });
 
-      const item = el('div', { class: 'list-item home-row-item', 'data-key': row.key }, main);
+      // Right stays on this row: past its last button there is nothing, and
+      // the nearest button of another row is not where Right should go.
+      const item = el('div', { class: 'list-item home-row-item', 'data-key': row.key, 'data-nav-stop': 'right' }, main);
       if (on) {
         const index = shown.findIndex((r) => r.key === row.key);
         const move = (delta) => {
-          const keys = homeRows().map((r) => r.key);
+          const keys = shown.map((r) => r.key);
           const to = index + delta;
           if (index < 0 || to < 0 || to >= keys.length) return;
           [keys[index], keys[to]] = [keys[to], keys[index]];
-          setHomeRowKeys(keys);
+          if (!save(keys)) return;
           pendingFocus = { key: row.key, part: delta < 0 ? 'up' : 'down', index };
           draw();
         };
