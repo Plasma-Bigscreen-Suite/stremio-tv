@@ -57,6 +57,192 @@ const SERIES = [{
     .concat([{ id: 'mock:series1:3:1', season: 3, episode: 1, title: 'Episode 1', released: null }]),
 }];
 
+// ---- "Cast & more" fixtures ----------------------------------------------
+// Served from the meta and castinfo routes only (not in the catalogs, other tests count those).
+// Everything here is made up. Music cues are in seconds; the edition runtime comes from the
+// castRuntime option (the playing file's length: 1800 through the fake mpv, 30 for sample.webm).
+const portrait = (n, hue) => `${BASE}/art/portrait-${n}.svg?h=${hue}`;
+const artwork = (n) => `${BASE}/art/cover-${n}.svg`;
+
+const LONG_NAME = 'Bartholomew Fitzgerald-Montgomery-Wellington Featherstonehaugh the Third';
+const CAST_NAMES = ['Zephyra Quillon', 'Orlo Brantwick', 'Mirabel Thistledown', 'Tobias Wrenfield',
+  'Ysolde Marchbanks', 'Orlo Brantwick', LONG_NAME];
+
+const CAST_MOVIE_META = {
+  id: 'mock:cast-full',
+  type: 'movie',
+  name: 'Quillfeather Drift',
+  poster: poster('Quillfeather', 280),
+  description: 'A thoroughly fictional film with a full cast.',
+  releaseInfo: '2024',
+  runtime: '30 min',
+  genres: ['Test'],
+  cast: CAST_NAMES,
+  director: ['Ignatius Peabody'],
+  writer: ['Cordelia Vance'],
+  links: [
+    { name: 'Perpetua Gulliver', category: 'ACTOR', url: 'stremio:///search?search=Perpetua%20Gulliver' },
+    { name: 'Hobart Lindqvist', category: 'cast', url: 'stremio:///search?search=Hobart%20Lindqvist' },
+    { name: 'Test', category: 'Genres', url: 'stremio:///discover/x' },
+    { name: 'Ignatius Peabody', category: 'Directors', url: 'stremio:///search?search=Ignatius%20Peabody' },
+  ],
+};
+
+// Names only: the zero-configuration experience (no castinfo for it).
+const CAST_NAMES_META = {
+  id: 'mock:cast-names',
+  type: 'movie',
+  name: 'Names Only Harbor',
+  poster: poster('Names Only', 300),
+  description: 'A fictional film whose meta lists names and nothing else.',
+  releaseInfo: '2021',
+  genres: ['Test'],
+  cast: ['Zephyra Quillon', 'Orlo Brantwick', 'Mirabel Thistledown', 'Tobias Wrenfield', 'Ysolde Marchbanks'],
+  director: ['Ignatius Peabody'],
+  writer: ['Cordelia Vance', 'Linus Ashgrove'],
+};
+
+// Nothing usable: the player stays exactly as it was.
+const CAST_NONE_META = {
+  id: 'mock:cast-none',
+  type: 'movie',
+  name: 'Empty Credits Hollow',
+  poster: poster('No Cast', 20),
+  description: 'A fictional film with no cast data at all.',
+  releaseInfo: '2020',
+  genres: ['Test'],
+  cast: [],
+  links: [{ name: 'Test', category: 'Genres', url: 'stremio:///discover/x' }],
+};
+
+// Music whose edition is another cut than the playing file: listed as "Soundtrack".
+const CAST_EDITION_META = {
+  id: 'mock:cast-edition',
+  type: 'movie',
+  name: 'Other Cut Lagoon',
+  poster: poster('Other Cut', 100),
+  description: 'A fictional film whose music is timed for a different cut.',
+  releaseInfo: '2018',
+  genres: ['Test'],
+  cast: ['Zephyra Quillon', 'Orlo Brantwick'],
+};
+
+// Music for the right runtime, but the payload answers for another title.
+const CAST_WRONGID_META = {
+  id: 'mock:cast-wrongid',
+  type: 'movie',
+  name: 'Wrong Reel Bay',
+  poster: poster('Wrong Reel', 160),
+  description: 'A fictional film whose castinfo describes a different id.',
+  releaseInfo: '2017',
+  genres: ['Test'],
+  cast: ['Zephyra Quillon', 'Orlo Brantwick'],
+};
+
+const CAST_SERIES_META = {
+  id: 'mock:cast-series',
+  type: 'series',
+  name: 'Lantern Station',
+  poster: poster('Lantern', 240),
+  description: 'A fictional series; the first episode has its own cast.',
+  releaseInfo: '2023-',
+  genres: ['Test'],
+  cast: ['Mirabel Thistledown', 'Tobias Wrenfield', 'Ysolde Marchbanks'],
+  director: ['Ignatius Peabody'],
+  videos: [
+    { id: 'mock:cast-series:1:1', season: 1, episode: 1, title: 'The Array', released: '2023-01-01T00:00:00.000Z' },
+    { id: 'mock:cast-series:1:2', season: 1, episode: 2, title: 'Static Bloom', released: '2023-01-08T00:00:00.000Z' },
+  ],
+};
+
+const CAST_METAS = [CAST_MOVIE_META, CAST_NAMES_META, CAST_NONE_META, CAST_EDITION_META,
+  CAST_WRONGID_META, CAST_SERIES_META];
+
+const BIO = (name) => `${name} is a fictional performer. Born on a boat, raised on a lighthouse. `
+  + 'Known for quiet intensity and for refusing every stunt double. This biography is test data.';
+
+const credit = (id, type, title, year, n) => ({ id, type, title, year, poster: artwork(n) });
+const CREDITS = {
+  cm1: [
+    credit('mock:cast-full', 'movie', 'Quillfeather Drift', 2024, 1), // the current title
+    credit('mock:credit-lanternfall', 'movie', 'Lanternfall', 2019, 2),
+    credit('mock:credit-saltmarsh', 'series', 'Saltmarsh Signals', 2022, 3),
+    credit('mock:credit-lanternfall', 'movie', 'Lanternfall', 2019, 2), // a duplicate
+  ],
+  cm2: [
+    credit('mock:cast-full', 'movie', 'Quillfeather Drift', 2024, 1),
+    credit('mock:credit-kettle', 'movie', 'Hollow Kettle', 2016, 4),
+    credit('mock:credit-saltmarsh', 'series', 'Saltmarsh Signals', 2022, 3),
+    credit('mock:credit-orchard', 'series', 'The Orchard Ledger', 2020, 5),
+    credit('mock:credit-kettle', 'movie', 'Hollow Kettle', 2016, 4),
+  ],
+};
+
+const CAST_ROWS = CAST_NAMES.filter((n, i) => CAST_NAMES.indexOf(n) === i).map((name, i) => ({
+  id: `cm${i + 1}`,
+  name,
+  character: ['Captain Wren Ashdown', 'Dr. Piers Lowtide', 'Nell Fairweather', 'The Lamplighter', 'Aunt Marigold', 'Quartermaster Fennimore'][i],
+  // the fifth portrait is a broken link on purpose
+  photo: i === 4 ? `${BASE}/art/missing-portrait.png` : portrait(i + 1, i * 55),
+  bio: BIO(name),
+  ...(CREDITS[`cm${i + 1}`] ? { credits: CREDITS[`cm${i + 1}`] } : {}),
+}));
+
+const CAST_TRIVIA = [
+  { title: 'The lighthouse', text: 'The lighthouse in the opening scene is a model, built over eleven weeks.', source: 'Made-up production notes', sourceUrl: 'https://example.com/notes/lighthouse', spoiler: false },
+  { title: 'The ending', text: 'The final shot was filmed first, before anyone had read the last page of the script.', source: 'Made-up interview', sourceUrl: 'https://example.com/interview/ending', spoiler: true },
+  { text: 'Every extra in the harbour crowd was a volunteer from the nearby town and paid in soup.', source: 'Made-up newsletter', spoiler: false },
+  { title: 'A very long caption', text: 'The crew counted eighty-one lamps in the control room set, of which only twelve were ever switched on, and the best-boy electrician kept a running diary of which ones were allowed to flicker, written entirely in limericks.', source: 'Made-up diary', spoiler: false },
+];
+
+// Adjacent cues (6 s) and a gap (10-12 s) to test the boundaries.
+const CAST_TRACKS = [
+  { title: 'Harbor Lamps', artist: 'The Quiet Tide Ensemble', album: 'Quillfeather Drift (Score)', artwork: artwork(6), start: 2, end: 6 },
+  { title: 'Salt and Static', artist: 'Mara Oakhollow', start: 6, end: 10 },
+  { title: 'Low Water', artist: 'Mara Oakhollow & Tomas Reed', album: 'Low Water EP', artwork: artwork(7), start: 12, end: 20 },
+];
+
+const CAST_CREW = [
+  { id: 'cw1', name: 'Ignatius Peabody', job: 'Director' },
+  { id: 'cw2', name: 'Cordelia Vance', job: 'Writer' },
+  { id: 'cw3', name: 'Barnaby Lockhart', job: 'Composer' },
+  { id: 'cw4', name: 'Philippa Orme', job: 'Cinematography' },
+];
+
+// id of the video the add-on is asked about -> the castinfo it answers with
+function castinfoFor(id, runtime) {
+  const full = (over = {}) => ({
+    id, scope: 'movie', cast: CAST_ROWS, crew: CAST_CREW, trivia: CAST_TRIVIA,
+    music: { edition: { name: 'Theatrical', runtime }, tracks: CAST_TRACKS },
+    ...over,
+  });
+  switch (id) {
+    case 'mock:cast-full': return full();
+    case 'mock:cast-edition': return full({ cast: undefined, crew: undefined, trivia: undefined,
+      music: { edition: { name: 'Extended cut', runtime: 5400 }, tracks: CAST_TRACKS } });
+    case 'mock:cast-wrongid': return full({ id: 'mock:another-title', cast: undefined, crew: undefined, trivia: undefined });
+    case 'mock:cast-series:1:1': return full({
+      scope: 'episode',
+      cast: [
+        { id: 'ep1', name: 'Mirabel Thistledown', character: 'Station Chief Arden', bio: BIO('Mirabel Thistledown') },
+        { id: 'ep2', name: 'Guest Pilar Oakes', character: 'The Stranger', photo: portrait(9, 30) },
+      ],
+      crew: [{ id: 'cw9', name: 'Ignatius Peabody', job: 'Director' }],
+      trivia: [CAST_TRIVIA[0]],
+    });
+    default: return null; // incl. mock:cast-series:1:2: the show's cast from meta is all there is
+  }
+}
+
+const IMAGE_FIXTURE = /^\/art\/(portrait|cover)-(\d+)\.svg$/;
+function artSvg(kind, n, hue) {
+  const body = kind === 'portrait'
+    ? `<circle cx="100" cy="85" r="40" fill="hsl(${hue},40%,70%)"/><rect x="40" y="135" width="120" height="80" rx="40" fill="hsl(${hue},40%,55%)"/>`
+    : `<text x="100" y="110" fill="#fff" font-size="28" font-family="sans-serif" text-anchor="middle">#${n}</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="${kind === 'portrait' ? 200 : 300}">`
+    + `<rect width="100%" height="100%" fill="hsl(${hue},35%,25%)"/>${body}</svg>`;
+}
+
 // 1x1 dark pixel
 const BACKDROP_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
@@ -66,7 +252,8 @@ const MANIFEST = {
   version: '1.0.0',
   name: 'Mock Addon',
   description: 'Local test addon for Stremio TV',
-  resources: ['catalog', 'meta', 'stream', 'subtitles'],
+  // castinfo: the "Cast & more" extension; it inherits the types and id prefixes above.
+  resources: ['catalog', 'meta', 'stream', 'subtitles', { name: 'castinfo' }],
   types: ['movie', 'series'],
   idPrefixes: ['mock:'],
   catalogs: [
@@ -93,13 +280,45 @@ function json(res, obj) {
 }
 
 function findMeta(id) {
-  return MOVIES.find((m) => m.id === id) || SERIES.find((s) => s.id === id) || null;
+  return MOVIES.find((m) => m.id === id) || SERIES.find((s) => s.id === id)
+    || CAST_METAS.find((m) => m.id === id) || null;
 }
 
-function createServer({ streamDelayMs = 0 } = {}) {
-  return http.createServer(async (req, res) => {
+// Options:
+//   streamDelayMs  how long the stream route takes
+//   metaDelayMs    how long the meta route takes for the cast fixtures (mock:cast-*)
+//   castDelayMs    how long the castinfo route takes
+//   castMode       'ok' | 'fail' (HTTP 500) | 'malformed' (not JSON) | 'garbage' (JSON of the wrong shape)
+//   castRuntime    the edition runtime, in seconds, of the fixtures whose music matches the file
+//                  (1800 is what the fake mpv reports; sample.webm lasts 30 s)
+// The castinfo requests are logged: server.castRequests, or GET /__requests ({requests: [...]})
+// and GET /__requests/reset.
+function createServer({ streamDelayMs = 0, metaDelayMs = 0, castDelayMs = 0, castMode = 'ok', castRuntime = 1800 } = {}) {
+  const castRequests = [];
+  const server = http.createServer(async (req, res) => {
     const p = decodeURIComponent(new URL(req.url, BASE).pathname);
     if (p === '/manifest.json') return json(res, MANIFEST);
+    if (p === '/__requests') return json(res, { requests: castRequests });
+    if (p === '/__requests/reset') { castRequests.length = 0; return json(res, { requests: castRequests }); }
+    let a;
+    if ((a = p.match(IMAGE_FIXTURE))) {
+      const hue = Number(new URL(req.url, BASE).searchParams.get('h')) || Number(a[2]) * 40;
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Access-Control-Allow-Origin': '*' });
+      return res.end(artSvg(a[1], a[2], hue));
+    }
+    if ((a = p.match(/^\/castinfo\/(movie|series)\/(.+)\.json$/))) {
+      castRequests.push({ type: a[1], id: a[2], at: Date.now() });
+      if (castDelayMs) await new Promise((r) => setTimeout(r, castDelayMs));
+      if (castMode === 'fail') { res.writeHead(500, { 'Access-Control-Allow-Origin': '*' }); return res.end('boom'); }
+      if (castMode === 'malformed') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+        return res.end('{"castinfo": {"cast": [');
+      }
+      if (castMode === 'garbage') return json(res, { castinfo: { cast: 'nobody', crew: 7, trivia: { a: 1 }, music: [] } });
+      const info = castinfoFor(a[2], castRuntime);
+      if (!info) { res.writeHead(404, { 'Access-Control-Allow-Origin': '*' }); return res.end('not found'); }
+      return json(res, { castinfo: info });
+    }
 
     let m;
     if ((m = p.match(/^\/catalog\/(movie|series)\/([^/]+?)(?:\/(.+?))?\.json$/))) {
@@ -112,6 +331,7 @@ function createServer({ streamDelayMs = 0 } = {}) {
       return json(res, { metas });
     }
     if ((m = p.match(/^\/meta\/(movie|series)\/(.+)\.json$/))) {
+      if (metaDelayMs && m[2].startsWith('mock:cast-')) await new Promise((r) => setTimeout(r, metaDelayMs));
       return json(res, { meta: findMeta(m[2]) });
     }
     if (/^\/stream\/(movie|series)\/(.+)\.json$/.test(p)) {
@@ -164,9 +384,18 @@ function createServer({ streamDelayMs = 0 } = {}) {
     res.writeHead(404, { 'Access-Control-Allow-Origin': '*' });
     res.end('not found');
   });
+  server.castRequests = castRequests;
+  return server;
 }
 
-module.exports = { createServer, MANIFEST, PORT, BASE };
+// The fixtures, for tests that build a player context without going through the meta route.
+const CAST = {
+  metas: { movie: CAST_MOVIE_META, names: CAST_NAMES_META, none: CAST_NONE_META, edition: CAST_EDITION_META,
+    wrongId: CAST_WRONGID_META, series: CAST_SERIES_META },
+  longName: LONG_NAME, rows: CAST_ROWS, crew: CAST_CREW, trivia: CAST_TRIVIA, tracks: CAST_TRACKS,
+};
+
+module.exports = { createServer, MANIFEST, PORT, BASE, CAST };
 
 if (require.main === module) {
   createServer().listen(PORT, () => console.log(`mock addon on ${BASE}/manifest.json`));

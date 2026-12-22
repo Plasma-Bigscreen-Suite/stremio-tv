@@ -124,6 +124,17 @@ export const DEFAULT_SETTINGS = {
   haUsername: '',
   haPassword: '',
   haBox: 'living_room',    // topic name: stremio_tv/<box>/...
+  // Cast & more in the player.
+  castEnabled: true,
+  castAuto: 'both',        // when the preview shows by itself: both | start | pause | manual
+  castSeconds: 5,          // how long the preview stays: 3 | 5 | 8
+  castSide: 'left',        // preview side: left | right (the expanded panel is always left)
+  castMovies: true,
+  castSeries: true,
+  castTrivia: true,
+  castMusic: true,
+  castCrew: true,
+  castTmdbKey: '',         // optional TMDB API key; '' = add-on data only
 };
 
 export const Storage = {

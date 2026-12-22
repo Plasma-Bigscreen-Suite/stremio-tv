@@ -364,6 +364,63 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   await key('Escape');
   await page.waitForTimeout(500);
 
+  // ---- Cast & more on real libmpv: the preview at the start, the panel over playing video,
+  // and the captions moved out of the way through mpv's own subtitle properties ----
+  const subHome = { y: await mpvGet('sub-margin-y'), x: await mpvGet('sub-margin-x') };
+  await page.evaluate(async ([meta, url]) => {
+    (await import('./js/player.js')).openPlayer({ url, meta, streamTitle: 'Sample stream' });
+  }, [mockAddon.CAST.metas.movie, `${mockAddon.BASE}/sample.webm`]);
+  await check('cast: mpv plays the title', !!await waitFor(async () => (await mpvGet('time-pos')) > 0.2, { timeout: 20000 }));
+  await check('cast: the preview shows by itself when the title starts',
+    !!await waitFor(() => page.evaluate(() => !!document.querySelector('#player-root .cast-preview.on')), { timeout: 4000 }));
+  await check('cast: it lists the billed actors without the controls',
+    (await page.count('#player-root .cast-preview .cast-person')) === 4 && !(await playerClass('show-controls')));
+  await check('cast: captions sit where mpv puts them while nothing is drawn below', (await mpvGet('sub-margin-y')) === subHome.y, String(await mpvGet('sub-margin-y')));
+  await shot('07-cast-preview');
+  await key('ArrowDown');
+  await check('cast: the controls hide the preview', (await playerClass('show-controls')) && !(await playerClass('show-cast-preview')));
+  await check('cast: captions are raised above the control bar',
+    !!await waitFor(async () => (await mpvGet('sub-margin-y')) === 200, { timeout: 3000 }), String(await mpvGet('sub-margin-y')));
+  await key('ArrowRight', 4);
+  await check('cast: Right four times reaches Cast & more', (await focusedText()).includes('Cast & more'), await focusedText());
+  await key('Enter');
+  await check('cast: OK opens the panel on the first actor', (await playerClass('show-cast-panel'))
+    && await page.evaluate(() => document.activeElement.classList.contains('cast-row')), await focusedText());
+  await check('cast: captions move beside the panel', !!await waitFor(async () => (await mpvGet('sub-align-x')) === 'right'
+    && (await mpvGet('sub-margin-x')) === 64 && (await mpvGet('sub-margin-y')) === subHome.y, { timeout: 3000 }),
+    `${await mpvGet('sub-align-x')} ${await mpvGet('sub-margin-x')} ${await mpvGet('sub-margin-y')}`);
+  const castT0 = await mpvGet('time-pos');
+  await check('cast: playback carries on behind the panel', (await mpvGet('pause')) === false
+    && !!await waitFor(async () => (await mpvGet('time-pos')) > castT0 + 0.5, { timeout: 4000 }));
+  await page.waitForTimeout(600);
+  await shot('08-cast-panel');
+  await key('ArrowDown');
+  await key('Enter');
+  await check('cast: OK on an actor opens the profile in place',
+    !!await waitFor(() => page.evaluate(() => !!document.querySelector('#player-root .cast-profile .credit-card')), { timeout: 4000 }));
+  await page.keyboard.hold('Escape');
+  await page.waitForTimeout(300);
+  await check('cast: a held Back leaves only the profile', (await playerClass('show-cast-panel'))
+    && (await page.count('#player-root .cast-profile')) === 0);
+  await key('Escape');
+  await check('cast: Back returns to the controls on Cast & more', !(await playerClass('show-cast-panel'))
+    && (await focusedText()).includes('Cast & more'), await focusedText());
+  await check('cast: captions go back to the centre', !!await waitFor(async () => (await mpvGet('sub-align-x')) === 'center', { timeout: 3000 }),
+    String(await mpvGet('sub-align-x')));
+  await key('Escape');
+  await key('Escape');
+  await page.waitForTimeout(500);
+  await check('cast: Back twice leaves the player', await playerClass('hidden'));
+  await check('cast: subtitles are back in their own place for the next title',
+    !!await waitFor(async () => (await mpvGet('sub-margin-y')) === subHome.y && (await mpvGet('sub-margin-x')) === subHome.x
+      && (await mpvGet('sub-align-x')) === 'center', { timeout: 3000 }), `${await mpvGet('sub-margin-y')} ${await mpvGet('sub-margin-x')}`);
+  // Not a title of the catalog: its watch progress would add a row to Home.
+  await page.evaluate((id) => {
+    const lib = JSON.parse(localStorage.getItem('stv.library') || '{}');
+    delete lib[`movie:${id}`];
+    localStorage.setItem('stv.library', JSON.stringify(lib));
+  }, mockAddon.CAST.metas.movie.id);
+
   // ---- A held Back closes the full-screen trailer and goes no further ----
   // DevTools answers the trailer host with a stand-in for YouTube's player that reports
   // "playing"; previews stay off meanwhile so only the Trailer button plays.

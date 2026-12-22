@@ -6,6 +6,11 @@
 //   Up/Down     -> reveal the control overlay (progress bar + button row)
 //   Back        -> hide overlay; if hidden, stop playback and return
 //   Media keys  -> play/pause/stop/seek from anywhere
+//
+// Cast & more (movies and episodes, when it is on in Settings): the billed
+// cast shows for a few seconds when a title starts and while it is paused by
+// hand, and a button in the control row opens a panel on the left with the
+// cast, trivia, music and crew. Playback carries on underneath all of it.
 
 import { Nav } from './nav.js';
 import { Storage } from './storage.js';
@@ -19,6 +24,10 @@ import { createStatsPanel } from './stats.js';
 import { estimateCatchUp, hopeless, slowSource, RateMeter, streamBitrate, fmt } from './catchup.js';
 import { publishState, setCommandHandler, IDLE_STATE } from './homeassistant.js';
 import { episodeFields } from './bridge-protocol.js';
+import { cachedMeta } from './art.js';
+import { castOptions, castFromMeta, mergeCast } from './castinfo.js';
+import { loadCastExtras, loadProfile, hasProfile } from './castprovider.js';
+import { createCastPreview, createCastPanel } from './castpanel.js';
 
 const SEEK_COMMIT_MS = 650;
 const AUTOHIDE_MS = 5000;
@@ -34,7 +43,9 @@ export function isPlayerOpen() {
 }
 
 // ctx: { url, meta, videoId, videoLabel, streamTitle, source, resumeTime, nextVideo,
-//        onNext, onSwitchStream(time, hint, slowUrl), onFail() }
+//        onNext, onSwitchStream(time, hint, slowUrl), onFail(), continued }
+// continued: the same viewing carried on from another stream (a source
+// switch), so what greets a new title is not shown again.
 // slowUrl: the stream to steer away from, when it was slow at its source.
 // onFail replaces the error message when the stream never starts.
 export function openPlayer(ctx) {
@@ -114,6 +125,9 @@ export function openPlayer(ctx) {
   button('subtitles', 'Subtitles', () => subtitleMenu());
   button('audio', 'Audio', () => audioMenu());
   button('speed', 'Speed', () => speedMenu());
+  // Hidden until there is something to show; it never appears when the
+  // feature is off.
+  const castBtn = button('people', 'Cast & more', () => s.cast.openPanel(), { class: 'focusable player-btn hidden' });
   button('info', 'Stats', () => toggleStats());
   if (ctx.nextVideo && ctx.onNext) {
     button('next', 'Next episode', () => {
@@ -141,12 +155,13 @@ export function openPlayer(ctx) {
     }
     applySubtitleSize();
     updateBar();
+    s.cast?.loadExtras();
   });
   video.addEventListener('canplay', () => root.classList.remove('loading'));
   video.addEventListener('waiting', () => root.classList.add('loading'));
-  video.addEventListener('playing', () => { root.classList.remove('loading'); refreshPlayButton(); });
-  video.addEventListener('pause', refreshPlayButton);
-  video.addEventListener('timeupdate', () => { if (s.pendingSeek === null) updateBar(); });
+  video.addEventListener('playing', () => { root.classList.remove('loading'); refreshPlayButton(); s.cast?.onPlaying(); });
+  video.addEventListener('pause', () => { refreshPlayButton(); s.cast?.tick(); });
+  video.addEventListener('timeupdate', () => { if (s.pendingSeek === null) updateBar(); s.cast?.tick(); });
   video.addEventListener('ended', () => {
     saveProgress();
     if (ctx.nextVideo && ctx.onNext) {
@@ -202,9 +217,11 @@ export function openPlayer(ctx) {
   // ---- overlay state machine ----
   function setMode(mode) {
     if (s.mode === 'controls' && mode !== 'controls' && s.scoped) {
-      Nav.popScope();
+      Nav.removeScope(root);
       s.scoped = false;
     }
+    // The cast preview belongs to the moment it was shown in.
+    s.cast?.hidePreview();
     s.mode = mode;
     root.classList.toggle('show-seek', mode === 'seek');
     root.classList.toggle('show-controls', mode === 'controls');
@@ -214,6 +231,7 @@ export function openPlayer(ctx) {
       refreshPlayButton();
       Nav.focus(playBtn);
     }
+    s.cast?.placeCaptions();
     bumpAutohide();
   }
   s.setMode = setMode;
@@ -223,7 +241,7 @@ export function openPlayer(ctx) {
     clearTimeout(s.autohideTimer);
     if (s.mode !== 'hidden') {
       s.autohideTimer = setTimeout(() => {
-        if (hasOpenModal()) { bumpAutohide(); return; }
+        if (hasOpenModal() || s.cast?.panelOpen) { bumpAutohide(); return; }
         if (s.pendingSeek !== null) { bumpAutohide(); return; }
         if (video.paused && s.mode === 'controls') { bumpAutohide(); return; } // stay visible while paused
         setMode('hidden');
@@ -237,17 +255,20 @@ export function openPlayer(ctx) {
     playBtn.querySelector('.label').textContent = paused ? 'Play' : 'Pause';
   }
 
-  function togglePlay() {
+  // byHand: from the remote in front of the TV, not from Home Assistant.
+  function togglePlay({ byHand = true } = {}) {
     if (video.paused) video.play().catch(() => {});
     else video.pause();
     showFlash(video.paused ? 'pause' : 'play');
     refreshPlayButton();
+    s.cast?.onToggle(video.paused, byHand);
     bumpAutohide();
   }
   s.togglePlay = togglePlay;
 
   function toggleStats() {
     statsWanted = stats.toggle();
+    s.cast?.placePreview();
     bumpAutohide();
   }
   s.toggleStats = toggleStats;
@@ -310,6 +331,7 @@ export function openPlayer(ctx) {
 
   // ---- menus ----
   async function subtitleMenu() {
+    s.cast?.hidePreview();
     if (video.isNative) { await nativeSubtitleMenu(); bumpAutohide(); return; }
     const options = [{ label: 'Off', value: 'off' }];
     for (let i = 0; i < video.textTracks.length; i++) {
@@ -344,6 +366,7 @@ export function openPlayer(ctx) {
         const blobUrl = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
         s.subTrackEl = el('track', { kind: 'subtitles', label: sub.lang || 'sub', srclang: sub.lang || '' });
         s.subTrackEl.src = blobUrl;
+        s.subTrackEl.addEventListener('load', () => s.cast?.placeCaptions());
         video.append(s.subTrackEl);
         s.subTrackEl.track.mode = 'showing';
       } catch (e) {
@@ -403,6 +426,7 @@ export function openPlayer(ctx) {
   }
 
   async function audioMenu() {
+    s.cast?.hidePreview();
     if (video.isNative) { await nativeAudioMenu(); bumpAutohide(); return; }
     const options = [];
     if (video.audioTracks && video.audioTracks.length > 1) {
@@ -423,6 +447,7 @@ export function openPlayer(ctx) {
   }
 
   async function speedMenu() {
+    s.cast?.hidePreview();
     const speeds = [0.75, 1, 1.25, 1.5, 2];
     const chosen = await pickerModal('Playback speed', speeds.map((v) => ({ label: v === 1 ? 'Normal' : `${v}×`, value: v })), { selectedValue: s.speed });
     if (chosen !== null) {
@@ -478,7 +503,7 @@ export function openPlayer(ctx) {
       return;
     }
     const wantPaused = cmd.action === 'pause' ? true : cmd.action === 'play' ? false : !video.paused;
-    if (wantPaused !== video.paused) togglePlay();
+    if (wantPaused !== video.paused) togglePlay({ byHand: false });
   });
 
   // ---- catch-up watchdog: a stream that arrives too slowly to play ----
@@ -520,6 +545,7 @@ export function openPlayer(ctx) {
   // The stream's source is the slow part: a smaller file from the same place
   // would crawl as well, so the advice is another stream, and which to avoid.
   async function offerAnotherStream({ rateBps, bitrateBps, bestBps }) {
+    s.cast?.hidePreview();
     const why = (rateBps > 0 ? `It arrives at ${mbps(rateBps)} and needs ${mbps(bitrateBps)}.` : 'No data is arriving from it.')
       + ` Your connection has reached ${mbps(bestBps)}, so it is the stream's source that is slow.`;
     const choice = await pickerModal('This stream is slow', [
@@ -535,6 +561,7 @@ export function openPlayer(ctx) {
   }
 
   async function offerSmallerStream(est, rateBps, bitrateBps) {
+    s.cast?.hidePreview();
     const gb = est.maxBytes > 0 ? ` — pick one under about ${(est.maxBytes / 1e9).toFixed(1)} GB` : '';
     const why = !isFinite(est.waitS) ? 'No data is arriving from this stream.'
       : `Your connection gives ${mbps(rateBps)}; this stream needs ${mbps(bitrateBps)}.`
@@ -550,6 +577,143 @@ export function openPlayer(ctx) {
       ctx.onSwitchStream(time, hint);
     }
     bumpAutohide();
+  }
+
+  // ---- Cast & more ----
+  const castOpts = ctx.meta ? castOptions(Storage.getSettings(), ctx.meta.type) : null;
+  if (castOpts) {
+    const preview = createCastPreview({ side: castOpts.side });
+    const panel = createCastPanel({
+      title,
+      subtitle: ctx.videoLabel || '',
+      tabs: castOpts.tabs,
+      hasProfile: (person) => hasProfile(person, { tmdbKey: castOpts.tmdbKey }),
+      loadProfile: (person, signal) => loadProfile(person, { meta: ctx.meta, tmdbKey: castOpts.tmdbKey, signal }),
+      onClose: () => c.closePanel(),
+    });
+    // Under the title and the control bar, which its dark backing would dim.
+    overlay.prepend(preview.element);
+    root.append(panel.element);
+    const abort = new AbortController();
+    let base = castFromMeta(ctx.meta, ctx.videoId);
+    let extras = null;
+    let playAt = null;      // when this session first really played
+    let greeted = false;    // the start preview had its one chance
+    let previewTimer = null;
+
+    const c = (s.cast = {
+      panelOpen: false,
+      // What is known so far, to the preview, the panel and the button.
+      refresh() {
+        const info = extras?.cast ? mergeCast(base, extras.cast) : base;
+        preview.setInfo(info);
+        panel.setInfo(info);
+        if (extras) panel.setExtras(extras);
+        castBtn.classList.toggle('hidden', !panel.availableTabs().length);
+        c.greet();
+      },
+      // Once per session, on its first real `playing` (buffering, seeking
+      // and unpausing fire it again). Data that arrives late gets what is
+      // left of the time, not a fresh turn.
+      onPlaying() {
+        if (playAt !== null || !s.started || video.paused) return;
+        playAt = performance.now();
+        c.greet();
+      },
+      greet() {
+        if (greeted || playAt === null || !preview.hasPeople()) return;
+        greeted = true;
+        const left = castOpts.ms - (performance.now() - playAt);
+        const live = !(isFinite(video.duration) && video.duration > 0);
+        if (!castOpts.onStart || ctx.continued || live || left <= 0) return;
+        if (s.mode !== 'hidden' || video.paused || hasOpenModal()) return;
+        c.showPreview(true);
+        previewTimer = setTimeout(c.hidePreview, left);
+      },
+      showPreview(hint) {
+        clearTimeout(previewTimer);
+        c.placePreview();
+        preview.show({ hint });
+        root.classList.add('show-cast-preview');
+      },
+      hidePreview() {
+        clearTimeout(previewTimer);
+        preview.hide();
+        root.classList.remove('show-cast-preview');
+      },
+      // Stats sits top-right: a preview set to the right moves out of its way.
+      placePreview() {
+        preview.element.classList.toggle('right', castOpts.side === 'right' && !stats.shown);
+      },
+      // Paused by hand: the cast comes with the controls, Play focused, and
+      // stays until playback resumes. Controls that were already open keep
+      // their focus.
+      onToggle(paused, byHand) {
+        c.tick();
+        if (!paused) { c.hidePreview(); return; }
+        if (!byHand || !castOpts.onPause || !preview.hasPeople() || c.panelOpen || hasOpenModal()) return;
+        if (s.mode !== 'controls') setMode('controls');
+        c.showPreview(false);
+      },
+      openPanel() {
+        c.hidePreview();
+        c.panelOpen = true;
+        root.classList.add('show-cast-panel');
+        const first = panel.open();
+        Nav.pushScope(panel.element);
+        Nav.focus(first);
+        c.tick();
+        c.placeCaptions();
+      },
+      closePanel() {
+        c.panelOpen = false;
+        panel.close();
+        Nav.removeScope(panel.element);
+        root.classList.remove('show-cast-panel');
+        Nav.focus(castBtn);
+        c.placeCaptions();
+        bumpAutohide();
+      },
+      // Back: out of an actor's profile first, then out of the panel.
+      back() { if (!panel.back()) c.closePanel(); },
+      // The playback clock drives the panel's status and the music cue;
+      // nothing here asks the network for anything.
+      tick() { if (c.panelOpen) panel.tick(video.currentTime, video.paused, video.duration); },
+      // Captions keep clear of what is drawn: above the control bar, and
+      // beside the panel.
+      placeCaptions() {
+        const place = { raise: s.mode !== 'hidden' && !c.panelOpen, aside: c.panelOpen };
+        if (video.isNative) video.setSubtitleLayout(place);
+        else placeCues(video, place);
+      },
+      // Photos, roles, trivia and music: asked for once the file has loaded
+      // (the music cues are matched against its length).
+      async loadExtras() {
+        const got = await loadCastExtras({
+          meta: ctx.meta, videoId: ctx.videoId, duration: video.duration,
+          tmdbKey: castOpts.tmdbKey, tabs: castOpts.tabs, signal: abort.signal,
+        });
+        if (abort.signal.aborted) return;
+        extras = got;
+        c.refresh();
+      },
+      destroy() {
+        abort.abort();
+        clearTimeout(previewTimer);
+        if (c.panelOpen) Nav.removeScope(panel.element);
+        panel.destroy();
+        if (video.isNative) video.setSubtitleLayout({ raise: false, aside: false });
+      },
+    });
+    c.refresh();
+    // A title opened from a bare library entry: its full meta has the cast.
+    if (!base.people.length) {
+      cachedMeta(ctx.meta.type, ctx.meta.id).then((full) => {
+        if (abort.signal.aborted || !full) return;
+        base = castFromMeta(full, ctx.videoId);
+        c.refresh();
+      });
+    }
   }
 
   // ---- keys ----
@@ -608,6 +772,13 @@ function makeKeyHandler(s) {
     // A modal (subtitle picker etc.) is open above us: let Nav drive it.
     if (hasOpenModal()) return false;
 
+    // Cast & more is open: Back unwinds it a layer at a time, and Nav moves
+    // within it (the panel is the top scope).
+    if (s.cast?.panelOpen) {
+      if (Nav.isBackKey(k)) { s.cast.back(); return true; }
+      return false;
+    }
+
     if (s.mode === 'hidden' || s.mode === 'seek') {
       if (k === 'ArrowLeft') { s.scrub(-1); return true; }
       if (k === 'ArrowRight') { s.scrub(1); return true; }
@@ -649,8 +820,10 @@ export function closePlayer() {
   publishState(IDLE_STATE);
   clearTimeout(s.autohideTimer);
   clearTimeout(s.seekCommitTimer);
+  s.cast?.destroy();
   Nav.popKeyHandler(s.keyHandler);
-  if (s.scoped) Nav.popScope();
+  // By name: a dialog left open above the player would be the top scope.
+  if (s.scoped) Nav.removeScope(s.root);
   window.removeEventListener('blur', s.pauseForBackground);
   document.removeEventListener('visibilitychange', s.onVisibility);
   window.shell?.setPlaybackActive?.(false);
@@ -663,9 +836,25 @@ export function closePlayer() {
   }
   s.root.innerHTML = '';
   s.root.classList.add('hidden');
-  s.root.classList.remove('show-seek', 'show-controls', 'loading');
+  s.root.classList.remove('show-seek', 'show-controls', 'show-cast-preview', 'show-cast-panel', 'loading');
   if (s.prevFocus && s.prevFocus.isConnected) Nav.focus(s.prevFocus);
   document.dispatchEvent(new CustomEvent('player:closed'));
+}
+
+// HTML5 captions, placed through the cues themselves: raised above the
+// control bar (`raise`) or centred in the picture left beside the Cast & more
+// panel (`aside`). A cue's own placement is kept and put back afterwards.
+function placeCues(video, { raise, aside }) {
+  for (const track of video.textTracks) {
+    for (const cue of track.cues || []) {
+      cue.home ??= { snapToLines: cue.snapToLines, line: cue.line, position: cue.position, size: cue.size };
+      cue.snapToLines = raise ? false : cue.home.snapToLines;
+      cue.line = raise ? 66 : cue.home.line;
+      // Past the panel and the fade of its backing, which reaches mid-screen.
+      cue.position = aside ? 74 : cue.home.position;
+      cue.size = aside ? 48 : cue.home.size;
+    }
+  }
 }
 
 // Fetch an addon subtitle (usually .srt) and return WebVTT text.
