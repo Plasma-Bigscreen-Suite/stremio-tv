@@ -6,7 +6,7 @@
 // rows and columns like columns).
 //
 // Scopes: pushScope(el) traps navigation inside el (used by modals and the
-// player overlay); popScope() releases it.
+// player overlay); removeScope(el) releases it.
 //
 // Key handlers: pushKeyHandler(fn) lets a screen intercept keys before the
 // engine (the player uses this). Return true from fn to consume the event.
@@ -293,12 +293,9 @@ export const Nav = {
     scopes.push(el);
     this.focusFirst(el);
   },
-  popScope() {
-    scopes.pop();
-  },
-  // Remove a specific scope wherever it is in the stack. Dialogs can close
-  // out of order (a slow request finishing under a newer dialog); popping
-  // the top would release the wrong one.
+  // Remove a specific scope wherever it is in the stack. Layers can close
+  // out of order (a slow request finishing under a newer dialog, the player
+  // ending under one of its menus); releasing the top would be the wrong one.
   removeScope(el) {
     const i = scopes.lastIndexOf(el);
     if (i >= 0) scopes.splice(i, 1);
