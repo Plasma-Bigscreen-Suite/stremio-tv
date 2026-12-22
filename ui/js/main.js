@@ -91,7 +91,9 @@ const router = {
       fresh.classList.toggle('hidden', !current);
       top.el.replaceWith(fresh);
       top.el = fresh;
-      if (current) Nav.focusFirst(fresh);
+      // Not from under a dialog: a stream list opened meanwhile keeps focus
+      // (it comes back to this screen when the dialog closes).
+      if (current && Nav.scopeDepth() === 0) Nav.focusFirst(fresh);
     } catch (e) {
       console.error(e);
     }

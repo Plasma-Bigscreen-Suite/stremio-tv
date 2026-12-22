@@ -41,6 +41,15 @@ export function hopeless(e) {
   return !!e && !e.keepsUp && (!e.fits || e.waitS > WAIT_LIMIT_S);
 }
 
+// Slow because of where the stream comes from, and not the connection: the
+// connection has carried enough for this stream before (bestBps, the fastest
+// download seen lately), and this stream arrives at under half of that.
+// Then a smaller file is no help; another stream of any size is.
+export function slowSource({ rateBps, bitrateBps, bestBps }) {
+  if (!(bestBps > 0) || !(bitrateBps > 0) || rateBps == null) return false;
+  return bestBps * 0.9 >= bitrateBps && rateBps < bestBps * 0.5;
+}
+
 export function fmt(s) {
   if (!isFinite(s)) return '∞';
   if (s < 90) return `${Math.round(s)} s`;
