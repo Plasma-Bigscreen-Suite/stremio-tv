@@ -79,13 +79,21 @@ function move(dir) {
   const stop = cur.closest('[data-nav-stop]');
   const inside = stop && stop.dataset.navStop.split(/\s+/).includes(dir) ? stop : null;
   const from = rectOf(cur);
-  let best = null;
-  let bestScore = Infinity;
-  for (const el of all) {
-    if (el === cur || (inside && !inside.contains(el))) continue;
-    const s = score(from, rectOf(el), dir);
-    if (s < bestScore) { bestScore = s; best = el; }
-  }
+  const nearest = (within) => {
+    let best = null;
+    let bestScore = Infinity;
+    for (const el of all) {
+      if (el === cur || (within && !within.contains(el))) continue;
+      const s = score(from, rectOf(el), dir);
+      if (s < bestScore) { bestScore = s; best = el; }
+    }
+    return best;
+  };
+  // A row of cards is walked to its end before Left or Right leaves it. Its
+  // earlier cards are scrolled under the nav rail, where the rail's own
+  // items can be nearer than the next card along.
+  const row = dir === 'left' || dir === 'right' ? cur.closest('.meta-row') : null;
+  const best = (row && nearest(row)) || nearest(inside);
   if (best) {
     focus(entryPoint(best, cur) || best);
     return true;
