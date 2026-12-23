@@ -37,6 +37,14 @@ export function applyAudioOutput(mpv, settings) {
 const RELEASE_AOS = new Set(['pipewire', 'pulse']);
 const STALL_RELEASE_MS = 2000;
 
+// mpv's own subtitle placement, read once before the app first moves it and
+// put back whenever nothing is drawn over the picture.
+let subHome = null;
+function subtitleHome(mpv) {
+  subHome ??= Promise.all(['sub-margin-y', 'sub-align-x', 'sub-margin-x'].map((name) => mpv.get(name)));
+  return subHome;
+}
+
 export class MpvVideo extends EventTarget {
   constructor() {
     super();
@@ -191,6 +199,17 @@ export class MpvVideo extends EventTarget {
     else this.mpv.command('sub-add', url, 'select', title || lang || 'Subtitle', lang || '');
   }
   setSubtitleScale(scale) { this.mpv.set('sub-scale', scale); }
+  // Where subtitles sit while the page draws over part of the picture:
+  // raised above the control bar, or at the right, beside the Cast & more
+  // panel. Otherwise where mpv had them (subtitleHome). The margins are in
+  // mpv's scaled pixels, of a 720-line picture. Styled ASS subtitles place
+  // themselves and stay where they are: these options leave them alone.
+  async setSubtitleLayout({ raise, aside }) {
+    const [marginY, alignX, marginX] = await subtitleHome(this.mpv);
+    this.mpv.set('sub-margin-y', raise ? 200 : marginY ?? 34);
+    this.mpv.set('sub-align-x', aside ? 'right' : alignX ?? 'center');
+    this.mpv.set('sub-margin-x', aside ? 64 : marginX ?? 19);
+  }
 
   // ---- mpv events -> media events ----
   _emit(type) { this.dispatchEvent(new Event(type)); }

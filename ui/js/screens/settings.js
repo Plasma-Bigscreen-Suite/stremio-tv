@@ -6,6 +6,7 @@ import { oskPrompt } from '../keyboard.js';
 import { nativeMpvAvailable, PASSTHROUGH_PRESETS, pauseBurstsSupported } from '../mpv-video.js';
 import { haAvailable, statusText } from '../homeassistant.js';
 import { icon } from '../icons.js';
+import { castSummary } from './castmore.js';
 
 export async function render({ router }) {
   const root = el('div', { class: 'screen' });
@@ -85,6 +86,9 @@ export async function render({ router }) {
       }
     }
   );
+
+  // Cast & more
+  settingItem('Cast & more', castSummary(settings), () => router.push('castmore'), { attrs: { 'data-setting': 'cast-more' } });
 
   // Audio output (native libmpv player only)
   if (nativeMpvAvailable()) {

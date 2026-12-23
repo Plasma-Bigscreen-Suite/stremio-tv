@@ -170,3 +170,21 @@ test('the connection rate is the fastest download seen in the last month', async
   Storage.noteConnectionRate(10e6);
   assert.equal(Storage.connectionRate(), 10e6);
 });
+
+test('Cast & more settings default on, flat, and each key round-trips', async () => {
+  const { Storage, DEFAULT_SETTINGS } = await fresh();
+  const expected = {
+    castEnabled: true, castAuto: 'both', castSeconds: 5, castSide: 'left',
+    castMovies: true, castSeries: true, castTrivia: true, castMusic: true, castCrew: true, castTmdbKey: '',
+  };
+  for (const [key, value] of Object.entries(expected)) assert.deepEqual(DEFAULT_SETTINGS[key], value, key);
+  const changed = {
+    castEnabled: false, castAuto: 'pause', castSeconds: 8, castSide: 'right',
+    castMovies: false, castSeries: false, castTrivia: false, castMusic: false, castCrew: false, castTmdbKey: 'abcd1234',
+  };
+  for (const [key, value] of Object.entries(changed)) {
+    Storage.setSettings({ [key]: value });
+    assert.deepEqual(JSON.parse(store.getItem('stv.settings'))[key], value, key);
+  }
+  assert.deepEqual(Object.fromEntries(Object.keys(changed).map((k) => [k, Storage.getSettings()[k]])), changed);
+});

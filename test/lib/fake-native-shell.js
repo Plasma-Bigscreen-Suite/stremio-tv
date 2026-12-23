@@ -1,7 +1,7 @@
 // Browser stand-in for the native Qt shell's `window.shell.mpv` bridge, so
 // the libmpv code path (MpvVideo, transparent page, track menus) can be
 // driven in plain headless Chromium. Install with page.addInitScript().
-// Simulates mpv loading a file, emitting time-pos while unpaused, and the end
+// Simulates mpv loading a file, emitting time-pos while unpaused, seeks (with seeking on and off), and the end
 // of a file (window.__fakeMpv.end),
 // and `shell.homeAssistant` (window.__fakeHA records what the UI configures
 // and publishes; .command(c) and .phone(event) play Home Assistant's and the
@@ -55,6 +55,10 @@ module.exports = function installFakeNativeShell(options) {
       } else if (cmd === 'seek') {
         state.time = a2 === 'absolute' ? Number(a1) : state.time + Number(a1);
         emit(subs.prop, 'time-pos', state.time);
+        // mpv reports a seek as seeking, then not seeking: the facade turns that into
+        // waiting and playing, like after a stall.
+        emit(subs.prop, 'seeking', true);
+        setTimeout(() => emit(subs.prop, 'seeking', false), 60);
       }
     },
     set: (name, value) => {

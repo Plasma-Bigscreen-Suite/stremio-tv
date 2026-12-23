@@ -39,7 +39,8 @@ let activeFlow = null;
 
 // Entry point. meta required; video required for series (null for movies).
 // slowUrl: a stream that was just too slow to watch; the list marks it.
-export async function playFlow(meta, video, { resumeTime, preferBinge, hint, slowUrl } = {}) {
+// continued: the viewer is switching streams mid-title, not starting it.
+export async function playFlow(meta, video, { resumeTime, preferBinge, hint, slowUrl, continued } = {}) {
   if (activeFlow) return {status: 'busy'};
   const flow = (activeFlow = { cancelled: false, ctrl: new AbortController() });
   const finish = () => { if (activeFlow === flow) activeFlow = null; };
@@ -79,7 +80,7 @@ export async function playFlow(meta, video, { resumeTime, preferBinge, hint, slo
     }
   }
 
-  pickStream(meta, video, streams, { resumeTime, hint, slowUrl, onDone: finish });
+  pickStream(meta, video, streams, { resumeTime, hint, slowUrl, continued, onDone: finish });
   return {status: 'stream_selection'};
 }
 
@@ -108,7 +109,7 @@ function openLoadingModal(text, onCancel) {
   };
 }
 
-function pickStream(meta, video, streams, { resumeTime, hint, slowUrl, onDone } = {}) {
+function pickStream(meta, video, streams, { resumeTime, hint, slowUrl, continued, onDone } = {}) {
   const body = el('div', { class: 'modal-body' });
   const label = videoLabel(video);
   const modal = el('div', { class: 'modal', style: 'min-width: 900px' },
@@ -135,7 +136,7 @@ function pickStream(meta, video, streams, { resumeTime, hint, slowUrl, onDone } 
         return;
       }
       handle.close();
-      startPlayback(meta, video, entry, { resumeTime });
+      startPlayback(meta, video, entry, { resumeTime, continued });
     });
     body.append(item);
   });
@@ -143,7 +144,7 @@ function pickStream(meta, video, streams, { resumeTime, hint, slowUrl, onDone } 
   else Nav.focusFirst(modal);
 }
 
-function startPlayback(meta, video, entry, { resumeTime } = {}) {
+function startPlayback(meta, video, entry, { resumeTime, continued } = {}) {
   const { addon, stream } = entry;
   const url = resolveStreamUrl(stream);
   if (!url) {
@@ -154,12 +155,12 @@ function startPlayback(meta, video, entry, { resumeTime } = {}) {
     url,
     title: stream.name || addon.manifest.name,
     bingeGroup: stream.behaviorHints?.bingeGroup || null,
-  }, { resumeTime });
+  }, { resumeTime, continued });
 }
 
 // source: { url, title, bingeGroup } — what was picked, and what Resume
 // plays again (it is saved with the watch progress).
-function play(meta, video, source, { resumeTime, onFail } = {}) {
+function play(meta, video, source, { resumeTime, onFail, continued } = {}) {
   openPlayer({
     url: source.url,
     meta,
@@ -170,8 +171,9 @@ function play(meta, video, source, { resumeTime, onFail } = {}) {
     resumeTime,
     nextVideo: nextVideoOf(meta, video),
     onNext: (nextVideo) => playFlow(meta, nextVideo, { preferBinge: source.bingeGroup }),
-    onSwitchStream: (time, hint, slowUrl) => playFlow(meta, video, { resumeTime: time, hint, slowUrl }),
+    onSwitchStream: (time, hint, slowUrl) => playFlow(meta, video, { resumeTime: time, hint, slowUrl, continued: true }),
     onFail,
+    continued,
   });
 }
 
