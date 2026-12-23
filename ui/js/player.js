@@ -147,6 +147,7 @@ export function openPlayer(ctx) {
   if (skipSettings.skipEnabled && ctx.meta) {
     s.skip = createSkip({
       root, video, ctx, settings: skipSettings, rowButton: skipBtn, focusFallback: playBtn, onNext: goNext,
+      beforeSkip: () => cancelScrub(),
       leanBack: () => s.mode !== 'controls' && !s.cast?.panelOpen && !hasOpenModal(),
     });
   }
@@ -337,6 +338,16 @@ export function openPlayer(ctx) {
       // let the seek bar linger a moment, then hide
       setTimeout(() => { if (s.mode === 'seek' && s.pendingSeek === null) setMode('hidden'); }, 900);
     }
+  }
+  // Drops a scrub that has not been applied yet: what replaces it (a skip)
+  // must not be undone when the scrub's timer runs out.
+  function cancelScrub() {
+    if (s.pendingSeek === null) return;
+    clearTimeout(s.seekCommitTimer);
+    s.pendingSeek = null;
+    s.seekStreak = 0;
+    seekPreview.textContent = '';
+    if (s.mode === 'seek') setMode('hidden');
   }
   seekBar.addEventListener('click', () => togglePlay());
 

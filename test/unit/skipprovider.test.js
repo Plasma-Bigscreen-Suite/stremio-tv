@@ -109,3 +109,17 @@ test('only the last 24 episodes are remembered', async () => {
   await ask(mod, svc, { videoId: 'tt0944947:1:1' });
   assert.equal(svc.urls.length, 26);
 });
+
+test('the answer can be asked again for another length without another request', async () => {
+  const mod = await load();
+  const svc = service();
+  const answer = await mod.loadOnlineAnswer({ meta: SERIES, videoId: 'tt0944947:1:2', settings: ON, fetchText: svc.fetchText });
+  assert.deepEqual(answer(NaN), SEGMENTS);
+  assert.deepEqual(answer(3000), [SEGMENTS[0]]);
+  assert.deepEqual(answer(100), [{ kind: 'intro', start: 6, end: 100 }]);
+  assert.equal(svc.urls.length, 1);
+  const none = await mod.loadOnlineAnswer({ meta: SERIES, videoId: 'kitsu:1:2', settings: ON, fetchText: svc.fetchText });
+  assert.deepEqual(none(3400), []);
+  const failed = await mod.loadOnlineAnswer({ meta: SERIES, videoId: 'tt0944947:1:9', settings: ON, fetchText: async () => { throw new Error('down'); } });
+  assert.deepEqual(failed(3400), []);
+});

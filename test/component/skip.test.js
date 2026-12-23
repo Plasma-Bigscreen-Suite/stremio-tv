@@ -224,6 +224,30 @@ flow('the Skip button with the remote', async ({ check, cleanup }) => {
   await h.close();
   await page.evaluate(() => { window.__fakeMpv.chapters = []; });
 
+  // ---- a scrub that was still pending does not undo the skip ----
+  await h.open(2);
+  await h.seek(20);
+  await h.press('ArrowRight', 100); // scrubbing: 30 s is pending for a moment
+  await h.press('Enter', 200);
+  await page.waitForTimeout(1200);  // past the moment the scrub would have been applied
+  await check('OK during a scrub skips, and the scrub is dropped',
+    near(await h.time(), 105) && !(await page.evaluate(() => document.getElementById('player-root').classList.contains('show-seek'))), String(await h.time()));
+
+  // ---- a video whose length is not known has no button; segments follow the length once it is ----
+  await h.seek(20);
+  await page.evaluate(() => window.__fakeMpv.emit('duration', null));
+  await h.seek(21);
+  await check('no button while the length of the video is unknown', (await h.button()) === null && (await h.rowButton()) === null);
+  await page.evaluate(() => window.__fakeMpv.emit('duration', 0));
+  await h.seek(22);
+  await check('nor when it is reported as zero', (await h.button()) === null);
+  await page.evaluate(() => window.__fakeMpv.emit('duration', 100)); // shorter than the service's intro (6-105 s)
+  await h.seek(23);
+  await check('the button returns once the length is known', (await h.button())?.text === 'Skip intro');
+  await h.press('Enter', 400);
+  await check('and a segment is held inside the length known now', near(await h.time(), 99) && (await h.time()) < 100, String(await h.time()));
+  await h.close();
+
   // ---- the service fails, answers nonsense, or is slow ----
   for (const [mode, episode] of [['error', 8], ['html', 9], ['slow', 10]]) {
     service.mode = mode;

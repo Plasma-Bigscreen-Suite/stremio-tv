@@ -394,4 +394,4 @@ This task starts with a test against the user's real instance. It needs a sign-i
 - [ ] **Step 1:** Add two short entries to `README.md`: watched bars per episode, and the Skip button with its three sources and what each sends where.
 - [ ] **Step 2: Run** `npm run lint`, `node test/run-level.js unit`, `node test/run-level.js component`. Expected: all pass, and the combined coverage is not below the gate in `.github/workflows/ci.yml`. If it is, add tests for the uncovered lines; do not add exclusions.
 - [ ] **Step 3: Commit** `docs: describe watched bars and the Skip button`.
-- [ ] **Step 4:** Open the pull request against `claude/stremio-plasma-bigscreen-02xf7c`; the integration level (Task 5's chapter check) runs there.
+- [ ] **Step 4:** Open the pull request against the default branch; the integration level (Task 5's chapter check) runs there.

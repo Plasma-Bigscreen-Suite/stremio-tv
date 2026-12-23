@@ -13,14 +13,15 @@ import { el } from './ui.js';
 import { Nav } from './nav.js';
 import { iconSvg } from './icons.js';
 import { segmentsFromChapters, mergeSegments, activeSegment, skipLabel } from './skipsegments.js';
-import { loadOnlineSegments } from './skipprovider.js';
+import { loadOnlineAnswer } from './skipprovider.js';
 
 const HOLD_OK_MS = 8000;
 
 // root: the player root. rowButton: the (hidden) button in the control row.
 // leanBack(): no controls, panel or dialog is in the way of the picture.
 // onNext: plays the next episode, or absent when there is none.
-export function createSkip({ root, video, ctx, settings, rowButton, focusFallback, leanBack, onNext }) {
+// beforeSkip(): called before the button seeks, to drop a scrub in progress.
+export function createSkip({ root, video, ctx, settings, rowButton, focusFallback, leanBack, onNext, beforeSkip }) {
   const label = el('span', { class: 'skip-label' });
   const arrow = el('span', { class: 'skip-icon' });
   arrow.innerHTML = iconSvg('forward');
@@ -28,7 +29,7 @@ export function createSkip({ root, video, ctx, settings, rowButton, focusFallbac
   root.append(button);
 
   const abort = new AbortController();
-  let online = [];        // from the service
+  let online = () => [];  // what the service knows, for a given length of the video
   let segments = [];      // merged, for the current duration
   let current = null;     // the segment playing now
   let dismissed = null;   // a segment hidden with Back, until the position leaves it
@@ -38,8 +39,13 @@ export function createSkip({ root, video, ctx, settings, rowButton, focusFallbac
 
   const same = (a, b) => !!a && !!b && a.kind === b.kind && a.start === b.start;
 
+  // Segments are only trusted against a known length: a video that has not
+  // reported one yet (or never will, like a live stream) has none.
   function refresh() {
-    segments = mergeSegments(segmentsFromChapters(video.chapters, video.duration), online);
+    const duration = video.duration;
+    segments = Number.isFinite(duration) && duration > 0
+      ? mergeSegments(segmentsFromChapters(video.chapters, duration), online(duration))
+      : [];
   }
 
   function setRow(seg) {
@@ -78,9 +84,10 @@ export function createSkip({ root, video, ctx, settings, rowButton, focusFallbac
 
   function activate() {
     if (!current) return;
+    beforeSkip?.();
     if (current.kind === 'credits' && onNext) { onNext(); return; }
-    const end = Number.isFinite(video.duration) ? Math.min(current.end, video.duration - 1) : current.end;
-    video.currentTime = end;
+    // Short of the very end, so the file does not end under the viewer.
+    video.currentTime = Math.max(current.start, Math.min(current.end, video.duration - 1));
     tick();
   }
 
@@ -91,10 +98,10 @@ export function createSkip({ root, video, ctx, settings, rowButton, focusFallbac
   return {
     tick,
     activate,
-    // The episode's online segments are fetched once it is known how long it is.
+    // Asks the service about the episode, in the background.
     load() {
-      loadOnlineSegments({ meta: ctx.meta, videoId: ctx.videoId, duration: video.duration, settings, signal: abort.signal })
-        .then((list) => { online = list; tick(); });
+      loadOnlineAnswer({ meta: ctx.meta, videoId: ctx.videoId, settings, signal: abort.signal })
+        .then((answer) => { online = answer; tick(); });
       tick();
     },
     // OK and Back belong to the button for the first seconds it is shown.

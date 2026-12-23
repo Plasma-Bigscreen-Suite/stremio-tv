@@ -46,22 +46,32 @@ async function introDbAnswer(ref, ctx) {
 
 const SOURCES = { introdb: introDbAnswer };
 
-// The segments the chosen service knows for this episode; [] when it knows
-// none, is not asked, or cannot be reached. Never rejects.
-export async function loadOnlineSegments({ meta, videoId, duration, settings, signal, fetchText = defaultFetchText }) {
+const nothing = () => [];
+
+// What the chosen service knows about this episode, as a function of the
+// video's length: answer(duration) gives the segments that fit it, so it can
+// be asked again when the length becomes known or changes. The function
+// gives [] when the service knows nothing, is not asked, or cannot be
+// reached. Never rejects.
+export async function loadOnlineAnswer({ meta, videoId, settings, signal, fetchText = defaultFetchText }) {
   const source = settings?.skipEnabled ? SOURCES[settings.skipSource] : null;
   const ref = source ? episodeRef(meta, videoId) : null;
-  if (!ref || signal?.aborted) return [];
+  if (!ref || signal?.aborted) return nothing;
   const key = `${settings.skipSource}|${videoId}`;
   try {
     let answer = cache.get(key);
     if (!answer) {
-      answer = await source(ref, { settings, signal, fetchText });
+      answer = await source(ref, { signal, fetchText });
       cache.set(key, answer);
       if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value);
     }
-    return signal?.aborted ? [] : answer(duration);
+    return signal?.aborted ? nothing : answer;
   } catch {
-    return [];
+    return nothing;
   }
+}
+
+// The same, for one known length.
+export async function loadOnlineSegments({ duration, ...request }) {
+  return (await loadOnlineAnswer(request))(duration);
 }
