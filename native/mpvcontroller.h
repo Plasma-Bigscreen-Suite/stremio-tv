@@ -51,6 +51,8 @@ public:
     // Several properties in one round trip (stats overlay); unavailable
     // ones are left out.
     Q_INVOKABLE QVariantMap getProperties(const QStringList &names) const;
+    // Whether mpv holds an audio output right now.
+    bool audioOpen() const { return !getProperty(QStringLiteral("current-ao")).toString().isEmpty(); }
 
 signals:
     void propertyChanged(const QString &name, const QVariant &value);

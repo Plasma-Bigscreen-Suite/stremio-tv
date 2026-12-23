@@ -94,10 +94,15 @@ NATIVE_BIN=native/build/stremio-tv-native npm run test:integration
    mpv's real output format. The soundbar's display is the final word on Atmos.
 4. In passthrough, set the volume on the TV or soundbar; the app can't scale a bitstream.
 5. *Settings → Passthrough pause* picks what the receiver gets while a bitstream is paused or
-   buffering. **Close the audio** (default) closes the output so nothing can loop. **Dolby/DTS
+   buffering. **Close the audio** (default) closes the output when it goes through PipeWire or
+   PulseAudio, where an idle bitstream would loop its last moment. An ALSA device opened directly
+   (step 1) does not have that problem: it stays open, fed with silence. **Dolby/DTS
    pause signal** (experimental) sends IEC 61937 pause bursts so the receiver stays locked and
    resumes instantly. That needs `--audio-spdif-pause-bursts`, which our Flatpak's mpv is patched
    with (`packaging/flatpak/patches/`). A build against a stock libmpv doesn't show the setting.
+6. Whatever that setting says, the output is closed for another program: when the app loses the
+   focus, and when the control hook gets `pause` with `release_audio`
+   ([docs/bigscreen-bridge.md](../docs/bigscreen-bridge.md)). Resuming opens it again.
 
 ## Environment variables
 

@@ -9,6 +9,9 @@
 // With { bridge: true } (page.addInitScript(installFakeNativeShell, { bridge: true })) the
 // shell also has the D-Bus control bridge: window.__fakeBridge.request(req) and .cancel(id)
 // play the native side, and .completed collects the UI's answers.
+// The audio output is window.__fakeMpv.audio ({ ao, format }), opened when a file loads and with
+// an audio track selected, closed by aid=no a moment later, like mpv's `current-ao`; set
+// state.aoStuck and it does not close.
 module.exports = function installFakeNativeShell(options) {
   const subs = { prop: new Set(), loaded: new Set(), end: new Set() };
   const on = (set) => (cb) => { set.add(cb); return () => set.delete(cb); };
@@ -16,9 +19,21 @@ module.exports = function installFakeNativeShell(options) {
   const state = { pause: false, time: 0, duration: 0, file: '', timer: null, loadTimer: null };
   const log = (window.__mpvLog = []);
 
+  // aid: the audio track to play, 'no' for none; the output is open while there is one.
+  function setAudio(aid) {
+    const { ao, format } = window.__fakeMpv.audio;
+    const open = aid !== 'no';
+    state.ao = open ? ao : null;
+    state.tracks = state.tracks.map((t) => (t.type === 'audio' ? { ...t, selected: String(t.id) === String(aid) } : t));
+    emit(subs.prop, 'track-list', state.tracks);
+    emit(subs.prop, 'current-ao', state.ao);
+    emit(subs.prop, 'audio-out-params', open ? { format, samplerate: 192000 } : null);
+  }
+
   function stopFile(reason) {
     clearInterval(state.timer);
     clearTimeout(state.loadTimer);
+    state.ao = null;
     if (state.file) emit(subs.end, reason, '');
     state.file = '';
   }
@@ -36,13 +51,11 @@ module.exports = function installFakeNativeShell(options) {
         state.loadTimer = setTimeout(() => {
           state.duration = 1800;
           emit(subs.prop, 'duration', state.duration);
-          emit(subs.prop, 'track-list', [
+          state.tracks = [
             { id: 1, type: 'video', selected: true, codec: 'hevc' },
             { id: 1, type: 'audio', selected: true, codec: 'truehd', lang: 'eng', 'demux-channel-count': 8 },
-          ]);
-          // TrueHD/EAC3 bitstream to the receiver through PipeWire.
-          emit(subs.prop, 'current-ao', 'pipewire');
-          emit(subs.prop, 'audio-out-params', { format: 'spdif-eac3', samplerate: 192000 });
+          ];
+          setAudio(1);
           // The file's chapters: none, unless a test sets window.__fakeMpv.chapters first.
           emit(subs.prop, 'chapter-list', window.__fakeMpv.chapters);
           emit(subs.loaded);
@@ -68,8 +81,13 @@ module.exports = function installFakeNativeShell(options) {
       if (name === 'pause') { state.pause = !!value; emit(subs.prop, 'pause', state.pause); }
       // mpv answers a speed change with the property it now has.
       if (name === 'speed') emit(subs.prop, 'speed', Number(value));
+      if (name === 'aid' && state.duration && !(state.aoStuck && value === 'no')) {
+        clearTimeout(state.aoTimer);
+        state.aoTimer = setTimeout(() => { if (state.file) setAudio(value); }, 80);
+      }
     },
     get: (name) => Promise.resolve(name === 'time-pos' ? state.time
+      : name === 'current-ao' ? state.ao ?? null
       // Our Flatpak's patched mpv has the pause-burst option.
       : name === 'option-info/audio-spdif-pause-bursts' ? { name: 'audio-spdif-pause-bursts', type: 'Flag' }
         : null),
@@ -106,7 +124,12 @@ module.exports = function installFakeNativeShell(options) {
   window.__fakeMpv = {
     state, log,
     chapters: [],
-    emit: (name, value) => emit(subs.prop, name, value),
+    // TrueHD/EAC3 bitstream to the receiver through PipeWire.
+    audio: { ao: 'pipewire', format: 'spdif-eac3' },
+    emit: (name, value) => {
+      if (name === 'track-list') state.tracks = value;
+      emit(subs.prop, name, value);
+    },
     // The file ends the way mpv reports it: eof, error (with mpv's message), stop ...
     end: (reason, error = '') => {
       clearInterval(state.timer);

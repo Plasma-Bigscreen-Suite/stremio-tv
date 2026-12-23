@@ -41,6 +41,7 @@ Window {
     BridgeControl {
         id: appControl
         WebChannel.id: "bridgeControl"
+        player: mpv
         onFocusRequested: {
             if (window.visibility === Window.Minimized) window.showFullScreen()
             window.raise()

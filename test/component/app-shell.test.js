@@ -1,7 +1,7 @@
 // The app around the screens, in headless Chromium: the router's error and Back paths,
 // Exit, profiles (duplicate names, rename, PIN removal, deleting the profile in use, a PIN
 // without SubtleCrypto), dialogs, key handlers, the keyboard's Paste, a trailer that will
-// not play, broken stream data, and a remote command cancelled by the native side.
+// not play, broken stream data, a remote command cancelled by the native side, and one that takes the audio output.
 //   npm run test:component
 
 const crypto = require('crypto');
@@ -270,6 +270,8 @@ flow('app shell in the simulated native shell', async ({ check, cleanup }) => {
   await page.waitForTimeout(3200);
   await check('bridge: the cancelled search opens nothing when its answer comes', (await page.locator('.modal').count()) === 0);
 
+  await releaseAudioChecks();
+
   await page.evaluate(() => window.stremioTV.router.show('home'));
   await page.evaluate(() => { window.stremioTV.router.back(); });
   await page.waitForSelector('.modal');
@@ -278,4 +280,54 @@ flow('app shell in the simulated native shell', async ({ check, cleanup }) => {
 
   await saveJsCoverage();
   await check('no uncaught page errors', pageErrors.length === 0, pageErrors.join('; '));
+
+  // ---- pause with release_audio: a cast needs the soundbar ----
+  async function releaseAudioChecks() {
+    let n = 0;
+    const send = async (command, fields = {}) => {
+      const id = `audio${++n}`;
+      await page.evaluate((r) => window.__fakeBridge.request(r), { id, command, ...fields });
+      await page.waitForFunction((i) => window.__fakeBridge.completed.some((c) => c.id === i), id, { timeout: 6000 });
+      return page.evaluate((i) => window.__fakeBridge.completed.find((c) => c.id === i).result, id);
+    };
+    const mpv = () => page.evaluate(() => ({ ao: window.__fakeMpv.state.ao, pause: window.__fakeMpv.state.pause }));
+    const open = async () => {
+      await page.evaluate(async (url) => (await import('/ui/js/player.js')).openPlayer({
+        url, meta: { type: 'movie', id: 'mock:movie1', name: 'Mock Movie 1' }, streamTitle: 'x' }), `${B}/sample.webm`);
+      await page.waitForFunction(() => window.__fakeMpv.state.time > 0, null, { timeout: 5000 });
+    };
+    const label = () => page.evaluate(() => document.querySelector('#player-root .player-btn .label').textContent);
+
+    const none = await send('pause', { release_audio: true });
+    await check('release_audio: refused with no player', none.error?.code === 'not_playing', JSON.stringify(none));
+
+    // Dolby straight to the soundbar's ALSA device.
+    await page.evaluate(() => { window.__fakeMpv.audio = { ao: 'alsa', format: 'spdif-eac3' }; });
+    await open();
+    await send('pause');
+    await page.waitForTimeout(200);
+    const plain = await mpv();
+    await check('release_audio: a plain pause keeps a direct device', plain.pause && plain.ao === 'alsa', JSON.stringify(plain));
+    const released = await send('pause', { release_audio: true });
+    await check('release_audio: asked while already paused, it answers once the output is closed',
+      released.ok && released.result.audio_open === false && (await mpv()).ao === null && (await mpv()).pause, JSON.stringify(released));
+    await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); });
+    await page.waitForTimeout(300);
+    await check('release_audio: focus coming back resumes nothing', (await mpv()).pause && (await mpv()).ao === null && (await label()) === 'Play');
+    await send('play');
+    await page.waitForFunction(() => window.__fakeMpv.state.ao === 'alsa', null, { timeout: 3000 });
+    await check('release_audio: play takes the device back', (await mpv()).pause === false);
+
+    const straight = await send('pause', { release_audio: true });
+    await check('release_audio: while playing it pauses and closes', straight.result?.audio_open === false
+      && (await mpv()).pause && (await mpv()).ao === null && (await label()) === 'Play', JSON.stringify(straight));
+    await h.press('Enter', 300);
+    await check('release_audio: OK on the remote resumes with sound', (await mpv()).pause === false && (await mpv()).ao === 'alsa', JSON.stringify(await mpv()));
+
+    await page.evaluate(() => { window.__fakeMpv.state.aoStuck = true; });
+    const stuck = await send('pause', { release_audio: true });
+    await check('release_audio: an output that will not close is reported as open', stuck.ok && stuck.result.audio_open === true
+      && (await mpv()).pause, JSON.stringify(stuck));
+    await send('stop');
+  }
 });
