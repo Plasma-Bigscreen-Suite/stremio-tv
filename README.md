@@ -73,7 +73,9 @@ remote: arrow keys, OK, and Back are all you need.
   disliked and ranks catalog titles you haven't seen. Pick a genre chip to see only that genre.
   Everything is worked out on the box. Guest has no For You.
 - **Makes room for other apps** — switching to another app pauses playback and closes the audio
-  device, so the app in front has the speakers, Dolby/DTS passthrough included.
+  device, so the app in front has the speakers, Dolby/DTS passthrough included. A program that
+  needs only the sound, such as a cast, can ask for the device too
+  ([docs/bigscreen-bridge.md](docs/bigscreen-bridge.md)).
 - **Subtitles** — embedded tracks plus subtitle addons (e.g. OpenSubtitles), with adjustable size.
 - **Search built for the remote** — the on-screen keyboard sits next to a **Top matches** list
   that updates as you type: press **Right** to move into it and **OK** to open a title, no need
