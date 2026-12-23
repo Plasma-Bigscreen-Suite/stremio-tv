@@ -11,6 +11,8 @@ const fresh = () => { store.clear(); return import(`../../ui/js/storage.js?${++i
 test('settings fall back to the defaults and merge patches', async () => {
   const { Storage, DEFAULT_SETTINGS } = await fresh();
   assert.deepEqual(Storage.getSettings(), DEFAULT_SETTINGS);
+  assert.equal(DEFAULT_SETTINGS.skipEnabled, true);
+  assert.equal(DEFAULT_SETTINGS.skipSource, 'introdb');
   Storage.setSettings({ subtitleSize: 150 });
   Storage.setSettings({ haEnabled: true });
   assert.equal(Storage.getSettings().subtitleSize, 150);
@@ -187,4 +189,75 @@ test('Cast & more settings default on, flat, and each key round-trips', async ()
     assert.deepEqual(JSON.parse(store.getItem('stv.settings'))[key], value, key);
   }
   assert.deepEqual(Object.fromEntries(Object.keys(changed).map((k) => [k, Storage.getSettings()[k]])), changed);
+});
+
+// ---- watched: one record per episode ----
+
+test('watchedBar: none, partial with a floor, and full', async () => {
+  const { watchedBar } = await fresh();
+  assert.equal(watchedBar(null), null);
+  assert.equal(watchedBar('x'), null);
+  assert.equal(watchedBar({ time: 500, duration: 0 }), null);
+  assert.equal(watchedBar({ time: 500, duration: NaN }), null);
+  assert.equal(watchedBar({ time: 9, duration: 1000 }), null);
+  assert.equal(watchedBar({ time: 20, duration: 1000 }), 0.04);
+  assert.equal(watchedBar({ time: 500, duration: 1000 }), 0.5);
+  assert.equal(watchedBar({ time: 900, duration: 1000 }), 1);
+  assert.equal(watchedBar({ time: 30, duration: 1000, done: true }), 1);
+});
+
+test('each episode keeps its own record, and full stays full', async () => {
+  const { Storage } = await fresh();
+  const base = { type: 'series', id: 'tt1', duration: 1000 };
+  Storage.saveWatched({ ...base, videoId: 'tt1:1:1', time: 950 });
+  Storage.saveWatched({ ...base, videoId: 'tt1:1:2', time: 300 });
+  Storage.saveWatched({ ...base, videoId: 'tt1:1:1', time: 40 });   // replayed from the start
+  Storage.saveWatched({ ...base, videoId: 'tt1:1:3', time: 5 });    // under 10 s
+  Storage.saveWatched({ ...base, videoId: null, time: 500 });       // a movie
+  Storage.saveWatched({ ...base, videoId: 'tt1:1:4', time: 500, duration: NaN });
+  const w = Storage.getWatched('series', 'tt1');
+  assert.deepEqual(Object.keys(w).sort(), ['tt1:1:1', 'tt1:1:2']);
+  assert.equal(w['tt1:1:1'].done, true);
+  assert.equal(w['tt1:1:2'].time, 300);
+});
+
+test('reaching the credits counts as watched', async () => {
+  const { Storage } = await fresh();
+  Storage.saveWatched({ type: 'series', id: 'tt1', videoId: 'v', time: 800, duration: 1000, creditsStart: 790 });
+  assert.equal(Storage.getWatched('series', 'tt1').v.done, true);
+});
+
+test('a damaged watched value reads as empty', async () => {
+  const { Storage } = await fresh();
+  store.setItem('stv.watched', '"nope"');
+  assert.deepEqual(Storage.getWatched('series', 'tt1'), {});
+  store.setItem('stv.watched', JSON.stringify({ 'series:tt1': [1, 2] }));
+  assert.deepEqual(Storage.getWatched('series', 'tt1'), {});
+  Storage.saveWatched({ type: 'series', id: 'tt1', videoId: 'v', time: 500, duration: 1000 });
+  assert.equal(Storage.getWatched('series', 'tt1').v.time, 500);
+});
+
+test('watched belongs to the profile and goes with it', async () => {
+  const { Storage, Profiles } = await fresh();
+  const rec = { type: 'series', id: 'tt1', videoId: 'v', time: 500, duration: 1000 };
+  Storage.saveWatched(rec);
+  const kid = Profiles.add('Kid');
+  Profiles.setActive(kid.id);
+  assert.deepEqual(Storage.getWatched('series', 'tt1'), {});
+  Storage.saveWatched(rec);
+  assert.ok(store.getItem(`stv.p.${kid.id}.watched`));
+  Profiles.remove(kid.id);
+  assert.equal(store.getItem(`stv.p.${kid.id}.watched`), null);
+  Profiles.setActive(Profiles.GUEST);
+  Storage.saveWatched({ ...rec, id: 'tt2' });
+  assert.deepEqual(Storage.getWatched('series', 'tt2'), {});
+});
+
+test('removing a title\'s progress removes its watched record; only 500 titles are kept', async () => {
+  const { Storage } = await fresh();
+  for (let i = 0; i < 501; i++) Storage.saveWatched({ type: 'series', id: `t${i}`, videoId: 'v', time: 500, duration: 1000 });
+  assert.deepEqual(Storage.getWatched('series', 't0'), {});
+  assert.ok(Storage.getWatched('series', 't500').v);
+  Storage.removeLibraryEntry('series', 't500');
+  assert.deepEqual(Storage.getWatched('series', 't500'), {});
 });

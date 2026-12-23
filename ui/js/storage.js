@@ -1,5 +1,5 @@
 // Persistence via localStorage: installed addons, settings, and per profile
-// watch progress, ratings and search history.
+// watch progress (per title and per episode), ratings and search history.
 //
 // Profiles: add-ons and settings are shared; what was watched, rated and
 // searched belongs to the active profile. The first profile ("main") keeps
@@ -19,7 +19,11 @@ const KEYS = {
 };
 const MAIN_PROFILE = 'main';
 const GUEST_PROFILE = 'guest';
-const PROFILE_DATA = ['library', 'ratings', 'searchHistory'];
+const PROFILE_DATA = ['library', 'ratings', 'searchHistory', 'watched'];
+const WATCHED_MAX_TITLES = 500;
+const WATCHED_MIN_SECONDS = 10; // the same floor Continue Watching uses
+export const WATCHED_FRACTION = 0.9; // this far in, an episode counts as watched
+export const MIN_BAR = 0.04;         // a bar that was earned stays visible
 const SEARCH_HISTORY_MAX = 20;
 const CONNECTION_MAX_AGE_MS = 30 * 86400000; // connections change; forget after a month
 
@@ -135,7 +139,30 @@ export const DEFAULT_SETTINGS = {
   castMusic: true,
   castCrew: true,
   castTmdbKey: '',         // optional TMDB API key; '' = add-on data only
+  // Skip button for intros, recaps and end credits.
+  skipEnabled: true,
+  skipSource: 'introdb',   // beyond the file's own chapters: introdb | aiostreams | chapters (nothing online)
+  skipAioUrl: '',          // AIOStreams address, e.g. https://aiostreams.example.com
+  skipAioUser: '',         // its configuration UUID or alias
+  skipAioPassword: '',
 };
+
+const usableDuration = (d) => typeof d === 'number' && Number.isFinite(d) && d > 0;
+const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+// How full an episode's bar is: null (no bar), or MIN_BAR..1. `rec` is one
+// record of the watched store; anything else counts as never played.
+export function watchedBar(rec) {
+  if (!isRecord(rec) || !usableDuration(rec.duration)) return null;
+  if (typeof rec.time !== 'number' || rec.time < WATCHED_MIN_SECONDS) return null;
+  if (rec.done || rec.time >= rec.duration * WATCHED_FRACTION) return 1;
+  return Math.max(MIN_BAR, rec.time / rec.duration);
+}
+
+function readWatched() {
+  const all = pread('watched', {});
+  return isRecord(all) ? all : {};
+}
 
 export const Storage = {
   // ---- addons: [{ transportUrl, manifest }] ----
@@ -194,6 +221,42 @@ export const Storage = {
     const lib = this.getLibrary();
     delete lib[`${type}:${id}`];
     pwrite('library', lib);
+    this.removeWatched(type, id);
+  },
+
+  // ---- watched: how far each episode was played ----
+  // keyed `${type}:${id}`, then by video id: { time, duration, at, done }.
+  // The library entry above only knows the episode played last; this keeps
+  // them all, for the bars in a season list. `done` is set once an episode
+  // was watched to the end (or into its credits) and stays set.
+  getWatched(type, id) {
+    const title = readWatched()[`${type}:${id}`];
+    return isRecord(title) ? title : {};
+  },
+  saveWatched({ type, id, videoId, time, duration, creditsStart }) {
+    if (!videoId || !usableDuration(duration) || !(time >= WATCHED_MIN_SECONDS)) return;
+    const all = readWatched();
+    const key = `${type}:${id}`;
+    const title = isRecord(all[key]) ? all[key] : {};
+    const done = !!title[videoId]?.done || time >= duration * WATCHED_FRACTION
+      || (typeof creditsStart === 'number' && time >= creditsStart);
+    title[videoId] = { time, duration, at: Date.now(), ...(done ? { done: true } : {}) };
+    all[key] = title;
+    const keys = Object.keys(all);
+    if (keys.length > WATCHED_MAX_TITLES) {
+      // Drop the title that was watched longest ago (the first stored, on a tie).
+      const newest = (k) => Math.max(0, ...Object.values(isRecord(all[k]) ? all[k] : {}).map((r) => r?.at || 0));
+      let oldest = keys[0];
+      for (const k of keys) if (k !== key && (oldest === key || newest(k) < newest(oldest))) oldest = k;
+      delete all[oldest];
+    }
+    pwrite('watched', all);
+  },
+  removeWatched(type, id) {
+    const all = readWatched();
+    if (!(`${type}:${id}` in all)) return;
+    delete all[`${type}:${id}`];
+    pwrite('watched', all);
   },
 
   // ---- ratings: keyed `${type}:${id}` ----
