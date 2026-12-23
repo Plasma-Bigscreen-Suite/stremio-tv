@@ -90,6 +90,14 @@ export async function render({ router }) {
   // Cast & more
   settingItem('Cast & more', castSummary(settings), () => router.push('castmore'), { attrs: { 'data-setting': 'cast-more' } });
 
+  // Which rows appear on Home, and in what order.
+  settingItem(
+    'Home catalogs',
+    'Choose which rows appear on Home and in what order.',
+    () => router.push('home-catalogs'),
+    { attrs: { 'data-setting': 'home-catalogs' } }
+  );
+
   // Audio output (native libmpv player only)
   if (nativeMpvAvailable()) {
     const devices = (await window.shell.mpv.get('audio-device-list')) || [];

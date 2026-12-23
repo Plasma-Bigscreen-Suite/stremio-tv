@@ -20,11 +20,12 @@ import * as foryou from './screens/foryou.js';
 import * as addons from './screens/addons.js';
 import * as settings from './screens/settings.js';
 import * as homeassistant from './screens/homeassistant.js';
+import * as homeCatalogs from './screens/home-catalogs.js';
 import * as castmore from './screens/castmore.js';
 
 const MOTION_DELAY_MS = 4000;
 
-const SCREENS = { home, discover, search, detail, library, foryou, addons, settings, homeassistant, castmore };
+const SCREENS = { home, discover, search, detail, library, foryou, addons, settings, homeassistant, castmore, 'home-catalogs': homeCatalogs };
 const container = document.getElementById('screens');
 const sidebar = document.getElementById('sidebar');
 
