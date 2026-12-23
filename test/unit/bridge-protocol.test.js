@@ -37,7 +37,7 @@ test('unsafe IDs, extra fields and malformed seeks are rejected', async () => {
     {command:'open',content_type:'movie',content_id:'tt123\n'},
     {command:'open',content_type:'movie',content_id:'tt123',resume:'yes'},
     {command:'seek',position:-1},{command:'seek',position:NaN},{command:'seek',position:true},
-    {command:'play',javascript:'alert(1)'},{command:'open',content_type:'episode',content_id:{series_id:'tt123',video_id:'tt123:1:2',extra:true}}])
+    {command:'play',javascript:'alert(1)'},{command:'pause',release_audio:'yes'},{command:'play',release_audio:true},{command:'open',content_type:'episode',content_id:{series_id:'tt123',video_id:'tt123:1:2',extra:true}}])
     assert.throws(()=>validateRequest({id:'one',...r}));
 });
 test('playback requests use existing handler and fail if no player', async()=>{
@@ -46,6 +46,20 @@ test('playback requests use existing handler and fail if no player', async()=>{
   assert.deepEqual(d.calls,[{action:'seek_absolute',position:12}]);
   d.runPlayerCommand=()=>false;
   await assert.rejects(executeRequest({id:'two',command:'pause'},d),{code:'not_playing'});
+});
+test('pause can ask for the audio output and says whether it closed', async () => {
+  const {executeRequest} = await protocol;const d = deps();
+  assert.deepEqual(await executeRequest({id:'a',command:'pause'},d), {command:'pause'});
+  assert.deepEqual(await executeRequest({id:'b',command:'pause',release_audio:false},d), {command:'pause'});
+  assert.deepEqual(d.calls, [{action:'pause'},{action:'pause'}]);
+  for (const audio_open of [false, true]) {
+    d.runPlayerCommand = cmd => { d.calls.push(cmd); return Promise.resolve({audio_open}); };
+    assert.deepEqual(await executeRequest({id:'c',command:'pause',release_audio:true},d), {command:'pause',audio_open});
+    assert.deepEqual(d.calls.at(-1), {action:'pause',releaseAudio:true});
+  }
+  // The player was closed while the output was closing.
+  d.runPlayerCommand = () => Promise.resolve(false);
+  await assert.rejects(executeRequest({id:'d',command:'pause',release_audio:true},d), {code:'not_playing'});
 });
 test('episode numbers are structured only when the addon gives whole numbers', async () => {
   const {episodeFields} = await protocol;

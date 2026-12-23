@@ -533,6 +533,10 @@ export function openPlayer(ctx) {
       reportToHa();
       return;
     }
+    if (cmd.action === 'pause' && cmd.releaseAudio) {
+      if (!video.paused) togglePlay({ byHand: false });
+      return video.releaseAudio?.();
+    }
     const wantPaused = cmd.action === 'pause' ? true : cmd.action === 'play' ? false : !video.paused;
     if (wantPaused !== video.paused) togglePlay({ byHand: false });
   });

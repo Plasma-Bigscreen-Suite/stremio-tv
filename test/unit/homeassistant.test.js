@@ -89,6 +89,8 @@ test('boot configures the link, reports idle and routes commands to the player',
   // the bridge's commands say whether the player took them
   assert.equal(ha.runPlayerCommand({ action: 'play' }), true);
   assert.equal(ha.runPlayerCommand({ action: 'stop' }), false);
+  ha.setCommandHandler(() => {});
+  assert.equal(ha.runPlayerCommand({ action: 'pause' }), true, 'nothing to say means done');
   ha.setCommandHandler(null);
   assert.equal(ha.runPlayerCommand({ action: 'play' }), false);
 });

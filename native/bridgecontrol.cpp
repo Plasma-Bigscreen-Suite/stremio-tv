@@ -26,10 +26,31 @@ BridgeControl::BridgeControl(QObject *parent) : QObject(parent) {
         QDBusConnection::ExportAllSlots | QDBusConnection::ExportScriptableSignals);
 }
 
+void BridgeControl::setPlayer(MpvController *player) {
+    if (player == player_) return;
+    if (player_) disconnect(player_, nullptr, this, nullptr);
+    player_ = player;
+    if (player_) connect(player_, &MpvController::propertyChanged, this, &BridgeControl::playerPropertyChanged);
+    emit playerChanged();
+}
+
+// The output opens and closes on its own time, after the command that caused it.
+void BridgeControl::playerPropertyChanged(const QString &name, const QVariant &value) {
+    if (name != QLatin1String("current-ao")) return;
+    const bool open = !value.toString().isEmpty();
+    if (open == audioAnnounced_) return;
+    audioAnnounced_ = open;
+    emit StateChanged();
+}
+
 QVariantMap BridgeControl::snapshot() const {
+    // From libmpv, never from the page: true only while an output is really held.
+    auto media = state_;
+    media.insert("audio_open", player_ && player_->audioOpen());
     return {{"protocol", 1}, {"ready", ready_},
             {"content_types", QStringList{"movie", "series", "episode"}},
-            {"capabilities", QStringList{"play", "pause", "stop", "seek"}}, {"browse", true}, {"media", state_}};
+            {"capabilities", QStringList{"play", "pause", "stop", "seek", "release_audio"}},
+            {"browse", true}, {"media", media}};
 }
 
 QString BridgeControl::answer(const QString &id, const QVariantMap &body) const {
@@ -64,8 +85,9 @@ QString BridgeControl::Execute(const QString &payload) {
     QStringList allowed{"id", "command"};
     if (command == "open") allowed << "content_type" << "content_id" << "resume";
     else if (command == "seek") allowed << "position";
+    else if (command == "pause") allowed << "release_audio";
     else if (command == "browse") allowed << "offset" << "limit";
-    else if (!QStringList{"get_state", "focus", "play", "pause", "stop"}.contains(command))
+    else if (!QStringList{"get_state", "focus", "play", "stop"}.contains(command))
         return error("unsupported", "Unsupported command");
     for (auto it = req.begin(); it != req.end(); ++it)
         if (!allowed.contains(it.key())) return error("invalid_request", "Unknown request fields");
@@ -82,6 +104,8 @@ QString BridgeControl::Execute(const QString &payload) {
     if (command == "seek" && (!req.value("position").isDouble() || !std::isfinite(req.value("position").toDouble())
                               || req.value("position").toDouble() < 0))
         return error("invalid_request", "Seek position must be finite and nonnegative");
+    if (command == "pause" && req.contains("release_audio") && !req.value("release_audio").isBool())
+        return error("invalid_request", "release_audio must be boolean");
     if (command == "browse") {
         // Whole numbers only; the renderer pages its stored library with them.
         auto whole = [&](const char *key, double fallback, double low, double high) {

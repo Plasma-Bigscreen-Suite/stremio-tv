@@ -23,6 +23,7 @@ trusts the logged-in Unix user; the network bridge supplies bearer authenticatio
 {"id":"request-2","command":"open","content_type":"episode","content_id":{"series_id":"tt0944947","video_id":"tt0944947:1:2"}}
 {"id":"request-3","command":"pause"}
 {"id":"request-4","command":"seek","position":120}
+{"id":"request-5","command":"pause","release_audio":true}
 ```
 
 Commands: `get_state`, `focus`, `open`, `browse`, `play`, `pause`, `stop`, `seek` (absolute
@@ -46,6 +47,32 @@ content/video ID, season and episode number where the addon gives them, position
 playback state and UTC observation time.
 The added identifiers are not passed to the legacy MQTT publisher. The same state feeds the
 MPRIS player; see [mpris.md](mpris.md).
+
+### Giving up the sound output
+
+A paused player can still hold the sound output: decoded audio stays open with silence, and a
+device opened directly (an `alsa/hdmi:…` device, the usual choice for Dolby Atmos passthrough)
+stays open whatever the format. Another program that needs the speakers asks for them:
+
+- `capabilities` contains `release_audio` when `pause` understands `"release_audio": true` (a
+  boolean; `false` is a plain pause, and other commands refuse the field).
+- `pause` with `release_audio: true` pauses and closes the output, whether the window has the
+  focus or not, for every output driver and format, with the Dolby/DTS pause signal on, and also
+  when the player is already paused.
+- The answer comes once the output is closed, or after 2.5 seconds:
+  `{"command": "pause", "audio_open": false}`. `audio_open: true` means it is paused but the
+  output did not close in time, or playback was resumed meanwhile. That is still `ok: true`; watch
+  the state for a later close. With no player the error is `not_playing`, as for a plain `pause`;
+  if the player is closed while the command waits, too.
+- The output stays closed, also when the window gets the focus back, until `play` or the remote
+  resumes playback, which opens it again.
+
+`media.audio_open` in `get_state` is `true` while libmpv really holds an output and `false`
+otherwise. It is read from libmpv, not from what was asked, and is there in every state, with no
+player open (`false`) and while `ready` is `false` too. `StateChanged` is sent when it changes.
+Use a new request ID for each `get_state`: a repeated ID returns the remembered answer. Like the
+other added fields it is not sent to Home Assistant, and MPRIS has no counterpart: its `Pause` is
+a plain pause.
 
 Mutating calls wait for a renderer acknowledgement, with a bounded timeout and
 cancellation signal. A cancelled slow metadata lookup cannot later stop playback

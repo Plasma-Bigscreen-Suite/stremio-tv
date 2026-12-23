@@ -774,6 +774,26 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await check('bridge: absolute seek reaches libmpv', !!await waitFor(async () => Math.abs((await mpvGet('time-pos')) - 8) < 1, {timeout:4000}));
     await check('bridge: play acknowledged', (await call('play')).ok);
     await check('bridge: play reaches libmpv', !!await waitFor(async () => (await mpvGet('pause')) === false, {timeout:4000}));
+    // A cast needs the sound output: release_audio closes it where a plain pause keeps it.
+    const audioOpen = async () => (await call('get_state')).result?.media?.audio_open;
+    await check('bridge: release_audio is advertised', (await call('get_state')).result?.capabilities?.includes('release_audio'));
+    await check('bridge: playing holds the audio output', await waitFor(async () => (await audioOpen()) === true && !!(await mpvGet('current-ao')), {timeout:5000}));
+    await call('pause');
+    await page.waitForTimeout(500);
+    await check('bridge: a plain pause keeps decoded audio open', (await audioOpen()) === true);
+    const releasedAudio = await call('pause', {release_audio:true});
+    await check('bridge: release_audio answers once the output is closed', releasedAudio.result?.audio_open === false
+      && !(await mpvGet('current-ao')) && (await audioOpen()) === false, JSON.stringify(releasedAudio));
+    await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); });
+    await page.waitForTimeout(500);
+    await check('bridge: it stays paused and closed when focus comes back', (await mpvGet('pause')) === true && (await audioOpen()) === false);
+    await call('play');
+    await check('bridge: play reopens the output', await waitFor(async () => (await mpvGet('pause')) === false && (await audioOpen()) === true, {timeout:5000}));
+    const releasedPlaying = await call('pause', {release_audio:true});
+    await check('bridge: release_audio while playing pauses and closes', releasedPlaying.result?.audio_open === false
+      && (await mpvGet('pause')) === true && (await audioOpen()) === false, JSON.stringify(releasedPlaying));
+    await call('play');
+    await check('bridge: and play brings it back once more', await waitFor(async () => (await mpvGet('pause')) === false && (await audioOpen()) === true, {timeout:5000}));
     const secondaryEnv = {...process.env}; delete secondaryEnv.QTWEBENGINE_REMOTE_DEBUGGING;
     const secondary = spawn(BIN, [], {env:secondaryEnv, stdio:'ignore'});
     const exit = await new Promise(resolve => {
@@ -788,6 +808,7 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await check('bridge: browse rejects bad page bounds', (await call('browse', {limit: 500})).error?.code === 'invalid_request');
     await check('bridge: stop closes player', !!await waitFor(() => page.evaluate(() => document.getElementById('player-root').classList.contains('hidden'))));
     const noPlayer = await call('pause');
+    await check('bridge: with no player nothing holds the audio output', await waitFor(async () => (await audioOpen()) === false, {timeout:4000}));
     await check('bridge: no-player controls return an error', !noPlayer.ok && noPlayer.error.code === 'not_playing');
   }
 
