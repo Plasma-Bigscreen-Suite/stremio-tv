@@ -7,6 +7,7 @@ import { nativeMpvAvailable, PASSTHROUGH_PRESETS, pauseBurstsSupported } from '.
 import { haAvailable, statusText } from '../homeassistant.js';
 import { icon } from '../icons.js';
 import { castSummary } from './castmore.js';
+import { skipSummary } from './skip.js';
 
 export async function render({ router }) {
   const root = el('div', { class: 'screen' });
@@ -89,6 +90,9 @@ export async function render({ router }) {
 
   // Cast & more
   settingItem('Cast & more', castSummary(settings), () => router.push('castmore'), { attrs: { 'data-setting': 'cast-more' } });
+
+  // Skip intro and credits
+  settingItem('Skip intro and credits', skipSummary(settings), () => router.push('skip'), { attrs: { 'data-setting': 'skip' } });
 
   // Audio output (native libmpv player only)
   if (nativeMpvAvailable()) {

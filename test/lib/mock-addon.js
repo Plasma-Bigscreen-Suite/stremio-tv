@@ -355,8 +355,9 @@ function createServer({ streamDelayMs = 0, metaDelayMs = 0, castDelayMs = 0, cas
       res.writeHead(200, { 'Content-Type': 'application/x-subrip', 'Access-Control-Allow-Origin': '*' });
       return res.end(SRT);
     }
-    if (p === '/sample.webm') {
-      const file = path.join(__dirname, 'sample.webm');
+    // sample-chapters.webm: 30 s with the chapters Intro (0-10 s), Part 1 and Credits (22-30 s).
+    if (p === '/sample.webm' || p === '/sample-chapters.webm') {
+      const file = path.join(__dirname, p.slice(1));
       if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
       const stat = fs.statSync(file);
       const range = req.headers.range;
