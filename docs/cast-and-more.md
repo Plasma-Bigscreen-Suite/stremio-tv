@@ -72,6 +72,24 @@ run, so TMDB sees the proxy's address instead:
 - Only requests the app makes to TMDB are proxied. Requests to add-ons, and image addresses an
   add-on sends, are not.
 
+### Filling both in from an AIOStreams account
+
+Settings > Cast & more > Get from AIOStreams fills in the TMDB key and the proxy in one step,
+for people who already keep both in their AIOStreams configuration. The account is the one
+named by an installed AIOStreams add-on (`.../stremio/{uuid}/.../manifest.json`). The app asks
+for that configuration's password, sends `GET {server}/api/v1/user` with the account id and
+password as Basic auth, and takes from the answer:
+
+- `tmdbApiKey`, else `tmdbAccessToken`, as the TMDB key;
+- `proxy`, when enabled: the built-in proxy (`id: builtin`, credentials `user:password`) becomes
+  the AIOStreams proxy at that server, and a MediaFlow proxy (`id: mediaflow`) becomes the
+  MediaFlow proxy at its public address. Other proxies are left alone.
+
+The password is used for that one request and is not stored. The password inside the add-on
+address cannot be used instead: the server refuses its encrypted form here. The account API
+sends no CORS headers, so the request is made by the shell (`window.shell.proxyFetch` with
+`headers`), not by the page. The code lives in `ui/js/aioimport.js`.
+
 The address shapes come from each project's source (`mediaflow_proxy/routes/proxy.py` and
 `main.py`; AIOStreams `packages/server/src/routes/api/proxy.ts` and
 `packages/core/src/proxy/token.ts`). The code lives in `ui/js/castproxy.js`.

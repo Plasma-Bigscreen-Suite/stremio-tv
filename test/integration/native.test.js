@@ -457,7 +457,21 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     localStorage.setItem('stv.library', JSON.stringify(lib));
   }, mockAddon.PROXY_FILM.id);
 
-  // ---- A held Back closes the full-screen trailer and goes no further ----
+  // ---- Get from AIOStreams: the shell carries the sign-in header to an account API that
+  // answers no cross-origin request (the stand-in sends no CORS headers, like the real one) ----
+  const imported = await page.evaluate(async ([base, account]) => {
+    const { importCastSettings } = await import('./js/aioimport.js');
+    const out = {};
+    try { out.wrong = (await importCastSettings({ base, uuid: account.uuid, password: 'not-the-password' })) && 'accepted'; } catch (e) { out.wrong = e.code; }
+    try { out.got = await importCastSettings({ base, uuid: account.uuid, password: account.password }); } catch (e) { out.failed = e.code; }
+    return out;
+  }, [mockAddon.BASE, mockAddon.AIO_ACCOUNT]);
+  await check('aiostreams: a wrong account password is refused', imported.wrong === 'password', String(imported.wrong));
+  await check('aiostreams: the account settings arrive through the shell',
+    imported.got?.patch.castTmdbKey === mockAddon.AIO_SETTINGS.tmdbApiKey && imported.got.proxy === 'aiostreams'
+    && imported.got.patch.castProxyUrl === mockAddon.BASE && imported.got.patch.castProxyUser === 'mock-admin',
+    imported.failed || JSON.stringify(imported.got?.proxy));
+
   // DevTools answers the trailer host with a stand-in for YouTube's player that reports
   // "playing"; previews stay off meanwhile so only the Trailer button plays.
   const previews = await page.evaluate(() => window.stremioTV.Storage.getSettings().trailerPreviews);

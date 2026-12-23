@@ -33,7 +33,8 @@ public slots:
     void UnInhibit(uint cookie) { released << cookie; }
 };
 
-// Answers every request with the status and body chosen by its path.
+// Answers every request with the status and body chosen by its path; /auth answers with
+// the Authorization header it was sent and whether an X-Injected header arrived.
 class HttpServer : public QObject {
 public:
     QTcpServer server;
@@ -44,8 +45,16 @@ public:
                 connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
                 connect(s, &QTcpSocket::readyRead, s, [s] {
                     const QByteArray request = s->readAll();
-                    const bool found = request.startsWith("GET /subs.srt ");
-                    const QByteArray body = found ? QByteArray("1\n00:00:01,000 --> 00:00:02,000\nHallo\n") : "missing";
+                    const bool auth = request.startsWith("GET /auth ");
+                    const bool found = auth || request.startsWith("GET /subs.srt ");
+                    QByteArray body = found ? QByteArray("1\n00:00:01,000 --> 00:00:02,000\nHallo\n") : "missing";
+                    if (auth) {
+                        const QByteArray lower = request.toLower();
+                        const qsizetype at = lower.indexOf("\r\nauthorization: ");
+                        const qsizetype from = at + 17;
+                        body = (at < 0 ? QByteArray("none") : request.mid(from, request.indexOf("\r\n", from) - from))
+                               + (lower.contains("x-injected") ? "|injected" : "|clean");
+                    }
                     s->write((found ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 404 Not Found\r\n")
                              + QByteArray("Content-Type: text/plain; charset=utf-8\r\nContent-Length: ")
                              + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
@@ -109,6 +118,30 @@ private slots:
             QCOMPARE(denied.value("ok").toBool(), false);
             QCOMPARE(denied.value("error").toString(), QStringLiteral("Only http(s) URLs allowed"));
         }
+    }
+
+    void fetchWithHeaders() {
+        HttpServer http;
+        ShellBridge bridge;
+        const auto send = [&](const QVariantMap &headers, int id) {
+            QSignalSpy done(&bridge, &ShellBridge::proxyFetchDone);
+            bridge.fetchWithHeaders(http.url("/auth"), id, headers);
+            if (done.isEmpty() && !done.wait(5000)) return QStringLiteral("timeout");
+            if (done.at(0).at(0).toInt() != id) return QStringLiteral("wrong id");
+            return done.at(0).at(1).toMap().value("body").toString();
+        };
+        QCOMPARE(send({{"Authorization", "Basic dXNlcjpwYXNz"}}, 1), QStringLiteral("Basic dXNlcjpwYXNz|clean"));
+        QCOMPARE(send({}, 2), QStringLiteral("none|clean"));
+        // A header that would start another line is left out; the rest still go.
+        QCOMPARE(send({{"Authorization", "Basic ok"}, {"X-Bad", "a\r\nX-Injected: 1"}, {"X-Injected: 1\r\nX-Other", "b"}, {"", "c"}}, 3),
+                 QStringLiteral("Basic ok|clean"));
+        // The plain form sends no header at all.
+        QCOMPARE(fetch(bridge, http.url("/auth"), 4).value("body").toString(), QStringLiteral("none|clean"));
+
+        QSignalSpy done(&bridge, &ShellBridge::proxyFetchDone);
+        bridge.fetchWithHeaders(QStringLiteral("file:///etc/passwd"), 5, {{"Authorization", "x"}});
+        QCOMPARE(done.count(), 1);
+        QCOMPARE(done.at(0).at(1).toMap().value("error").toString(), QStringLiteral("Only http(s) URLs allowed"));
     }
 
     void systemStats() {

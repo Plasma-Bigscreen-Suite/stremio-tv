@@ -296,6 +296,17 @@ const PROXY_CREDITS = {
   crew: [],
 };
 
+// A stand-in for the account API of an AIOStreams server: GET /api/v1/user with the account
+// id and password as Basic auth answers the account's settings. Like the real one, it sends
+// no CORS headers.
+const AIO_ACCOUNT = { uuid: '0f8fad5b-d9cb-469f-a165-70867728950e', password: 'mock-account-pw' };
+const AIO_ADDON_URL = `${BASE}/stremio/${AIO_ACCOUNT.uuid}/eyJtb2NrIjoxfQ/manifest.json`;
+const AIO_SETTINGS = {
+  tmdbApiKey: '0123456789abcdef0123456789abcdef',
+  tmdbAccessToken: '',
+  proxy: { enabled: true, id: 'builtin', url: BASE, publicUrl: '', credentials: 'mock-admin:mock-admin-pw' },
+};
+
 // Options:
 //   streamDelayMs  how long the stream route takes
 //   metaDelayMs    how long the meta route takes for the cast fixtures (mock:cast-*)
@@ -315,6 +326,14 @@ function createServer({ streamDelayMs = 0, metaDelayMs = 0, castDelayMs = 0, cas
     if (p === '/__requests') return json(res, { requests: castRequests, proxied: proxyRequests });
     if (p === '/__requests/reset') { castRequests.length = 0; proxyRequests.length = 0; return json(res, { requests: castRequests, proxied: proxyRequests }); }
     let a;
+    if (p === '/api/v1/user') {
+      const sent = Buffer.from(String(req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString('utf8');
+      const ok = sent === `${AIO_ACCOUNT.uuid}:${AIO_ACCOUNT.password}`;
+      res.writeHead(ok ? 200 : 400, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(ok
+        ? { success: true, detail: 'User details retrieved successfully', data: { userData: AIO_SETTINGS, encryptedPassword: 'mock' } }
+        : { success: false, detail: null, data: null, error: { code: 'USER_INVALID_DETAILS', message: 'Invalid UUID or password' } }));
+    }
     if (p === '/proxy/stream') {
       const q = new URL(req.url, BASE).searchParams;
       let target = null;
@@ -429,7 +448,7 @@ const CAST = {
   longName: LONG_NAME, rows: CAST_ROWS, crew: CAST_CREW, trivia: CAST_TRIVIA, tracks: CAST_TRACKS,
 };
 
-module.exports = { createServer, MANIFEST, PORT, BASE, CAST, PROXY_PASSWORD, PROXY_FILM };
+module.exports = { createServer, MANIFEST, PORT, BASE, CAST, PROXY_PASSWORD, PROXY_FILM, AIO_ACCOUNT, AIO_ADDON_URL, AIO_SETTINGS };
 
 if (require.main === module) {
   createServer().listen(PORT, () => console.log(`mock addon on ${BASE}/manifest.json`));
