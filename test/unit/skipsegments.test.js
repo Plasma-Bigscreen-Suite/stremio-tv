@@ -35,13 +35,6 @@ test('IntroDB answers: milliseconds, outro is credits, nulls and junk are droppe
   for (const bad of [null, '<html>', 7, []]) assert.deepEqual(segmentsFromIntroDb(bad, 3400), []);
 });
 
-test('Jellyfin answers: ticks', async () => {
-  const { segmentsFromJellyfin } = await load();
-  const json = { Items: [{ Type: 'Intro', StartTicks: 60000000, EndTicks: 1050000000 }, { Type: 'Commercial', StartTicks: 0, EndTicks: 900000000 }, { Type: 'Outro', StartTicks: 17000000000, EndTicks: 19000000000 }] };
-  assert.deepEqual(segmentsFromJellyfin(json, 1800), [{ kind: 'intro', start: 6, end: 105 }, { kind: 'credits', start: 1700, end: 1800 }]);
-  assert.deepEqual(segmentsFromJellyfin({}, 1800), []);
-});
-
 test('validSegment without a known duration passes unclamped', async () => {
   const { validSegment } = await load();
   assert.deepEqual(validSegment({ kind: 'intro', start: 6, end: 105 }, NaN), { kind: 'intro', start: 6, end: 105 });

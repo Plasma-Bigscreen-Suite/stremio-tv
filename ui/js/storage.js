@@ -141,10 +141,7 @@ export const DEFAULT_SETTINGS = {
   castTmdbKey: '',         // optional TMDB API key; '' = add-on data only
   // Skip button for intros, recaps and end credits.
   skipEnabled: true,
-  skipSource: 'introdb',   // beyond the file's own chapters: introdb | aiostreams | chapters (nothing online)
-  skipAioUrl: '',          // AIOStreams address, e.g. https://aiostreams.example.com
-  skipAioUser: '',         // its configuration UUID or alias
-  skipAioPassword: '',
+  skipSource: 'introdb',   // beyond the file's own chapters: introdb | chapters (nothing online)
 };
 
 const usableDuration = (d) => typeof d === 'number' && Number.isFinite(d) && d > 0;

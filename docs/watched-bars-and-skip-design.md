@@ -1,6 +1,6 @@
 # Watched bars per episode, and a Skip button: design
 
-Status: proposed, not built. Two independent features that share one document; either can ship
+Status: built, except the AIOStreams source (see "AIOStreams: tried, not included"). Two independent features that share one document; either can ship
 without the other.
 
 ## Why
@@ -85,11 +85,11 @@ Continue Watching cards already have a bar and keep it.
 | --- | --- | --- |
 | Chapter markers in the file | Exact for that file, no network. Many files have none. | Used first, always |
 | IntroDB directly from the TV | No key, no setup. One request per episode goes to a third party. TV series by IMDb id only. | Default online source |
-| AIOStreams' skip markers (its Jellyfin-style API) | Merges IntroDB, AniSkip and PublicMetaDB on the user's own server, with caching. Needs an address and a sign-in, and the request shape is undocumented. | Optional source the user can pick |
+| AIOStreams' skip markers (its Jellyfin-style API) | Merges IntroDB, AniSkip and PublicMetaDB on the user's own server, with caching. Needs an address and a sign-in, and the request shape is undocumented. | Wanted as a pickable source; left out after testing (see "AIOStreams: tried, not included") |
 | A fixed jump ("+85 s") | Always available, never exact. | Dropped |
 
 Chosen by the user: file chapters first, then IntroDB directly, with AIOStreams as a source that
-can be picked instead.
+can be picked instead. The AIOStreams source did not survive testing against a real instance.
 
 ### Where segments come from
 
@@ -108,8 +108,6 @@ that kind:
    - **IntroDB** (default): `GET https://api.introdb.app/segments?imdb_id=<tt…>&season=<n>&episode=<n>`.
      Checked on 2026-12-23: no key needed; the answer carries `intro`, `recap` and `outro`, each
      `{ start_ms, end_ms }` or `null`. Only asked for series episodes with an IMDb id.
-   - **AIOStreams**: the markers its Jellyfin-compatible API offers (version 2.35 and later).
-     See "Open: AIOStreams" below.
 
 Every segment is checked before use and dropped if it fails: start and end are numbers, end is
 more than 5 s after start, and it lies inside the video's duration. Results are held in memory for
@@ -145,38 +143,38 @@ A "Skip intro and credits" entry in Settings opening its own screen, on the patt
 | Setting | Values | Default |
 | --- | --- | --- |
 | `skipEnabled` | on / off | on |
-| `skipSource` | IntroDB / AIOStreams / File chapters only | IntroDB |
-| `skipAioUrl` | address, e.g. `https://aiostreams.example.com` | empty |
-| `skipAioUser` | configuration UUID or alias | empty |
-| `skipAioPassword` | configuration password | empty |
+| `skipSource` | IntroDB / File chapters only | IntroDB |
 
-The three AIOStreams fields only show when that source is picked. The screen says in one line what
+The screen says in one line what
 is sent where: the title's IMDb id, season and episode number, to the chosen service. With the
 feature off, or with "File chapters only", nothing leaves the box.
 
-### Open: AIOStreams
+### AIOStreams: tried, not included
 
-Known on 2026-12-23 from the user's instance (2.39.2): markers are enabled, the API is at
-`<address>/jellyfin`, and it answers `401 Unauthorized` without a sign-in. Not known, because the
-docs do not say and no sign-in was available: the login request, how the token is passed, how an
-episode is found from an IMDb id with season and episode, and the answer's shape (Jellyfin's own is
-`GET /MediaSegments/{itemId}` → `Items[] { Type, StartTicks, EndTicks }`, ticks of 100 ns).
+Tested on 2026-12-23 against the user's instance (2.39.2) with a real sign-in.
 
-So the first step of building this source is a short test against the real instance with a
-sign-in the user provides in a file (never pasted into a conversation or committed). If an episode
-cannot be looked up from its IMDb id, this source is left out and that is reported; the rest of
-the feature does not depend on it.
+What works: `POST <address>/jellyfin/Users/AuthenticateByName` with `{ "Username", "Pw" }` and
+`Authorization: MediaBrowser Client="…", Device="…", DeviceId="…", Version="…"` returns an
+`AccessToken`; the instance answers cross-origin requests. A series can be found
+(`/Search/Hints?searchTerm=…`), and its id carries the IMDb number
+(`tt0944947` → `a121020000000e6b33ffffffff000000`, `0e6b33` being 944947).
 
-The shell's `proxyFetch` is a plain GET without headers. If the token has to travel in a header
-and the instance does not answer cross-origin requests, the native side needs a small addition;
-the test settles that too.
+What does not: an episode cannot be reached from an IMDb id with a season and episode number.
+The series item comes back as `aiostreams: { noMeta: true }` with no seasons and no episodes
+(`/Shows/{id}/Seasons`, `/Shows/{id}/Episodes`, `/Items?ParentId=` are all empty), no layout for an
+episode id could be found, `AnyProviderIdEquals` is ignored, and `GET /MediaSegments/{id}` answers
+`200` with no items for anything it does not recognise. Building episode ids by hand would rest on
+an undocumented internal format.
+
+So this version has no AIOStreams source: no setting, no code. It can be revisited if AIOStreams
+documents a lookup by IMDb id, season and episode, or exposes segments through the add-on protocol.
 
 ### Calls made in this document (not decided by the user)
 
 - 90 % counts as watched; a full bar stays full.
 - No guessing of what was watched before this change.
-- AniSkip is not asked directly: it needs a MyAnimeList id the app does not have. Anime is covered
-  through the AIOStreams source, which does that mapping itself.
+- AniSkip is not asked directly: it needs a MyAnimeList id the app does not have. Anime with an
+  IMDb id is covered as far as IntroDB knows it; other anime only through chapters in the file.
 - The button holds focus for 8 s, then gives OK back to play/pause.
 - "Skip credits" becomes "Next episode" when there is one.
 - Skip is on by default, with IntroDB as the source.
@@ -195,7 +193,7 @@ the test settles that too.
 ## Tests
 
 - **Unit:** the `watched` store (per profile, guest writes nothing, removal, profile delete); the
-  full/partial rule; chapter-title matching; parsing and rejecting IntroDB and AIOStreams answers.
+  full/partial rule; chapter-title matching; parsing and rejecting IntroDB answers.
 - **Component:** the season list shows a full bar, a partial bar and none; the button appears and
   goes with the position, skips on OK, hands OK back after 8 s, becomes "Next episode"; the
   settings screen; nothing is requested when the feature is off. The mock add-on serves the

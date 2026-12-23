@@ -5,7 +5,6 @@
 
 const MIN_LENGTH = 5;   // seconds; shorter than this is not worth a button
 const END_MARGIN = 1;   // the button goes this long before a segment ends
-const TICKS_PER_SECOND = 1e7; // Jellyfin counts in 100 ns ticks
 
 // What a chapter is called when it is one of ours. The whole title has to
 // match: "Ending" is the credits, "The Ending of an Era" is part of the film.
@@ -70,20 +69,6 @@ export function segmentsFromIntroDb(json, duration) {
     const part = json[field];
     if (isObject(part) && finite(part.start_ms) && finite(part.end_ms)) {
       out.push({ kind, start: part.start_ms / 1000, end: part.end_ms / 1000 });
-    }
-  }
-  return keep(out, duration);
-}
-
-// Jellyfin media segments: { Items: [{ Type, StartTicks, EndTicks }] }.
-const JELLYFIN_KINDS = { Intro: 'intro', Recap: 'recap', Outro: 'credits' };
-export function segmentsFromJellyfin(json, duration) {
-  if (!isObject(json) || !Array.isArray(json.Items)) return [];
-  const out = [];
-  for (const item of json.Items) {
-    const kind = isObject(item) ? JELLYFIN_KINDS[item.Type] : null;
-    if (kind && finite(item.StartTicks) && finite(item.EndTicks) && !out.some((s) => s.kind === kind)) {
-      out.push({ kind, start: item.StartTicks / TICKS_PER_SECOND, end: item.EndTicks / TICKS_PER_SECOND });
     }
   }
   return keep(out, duration);

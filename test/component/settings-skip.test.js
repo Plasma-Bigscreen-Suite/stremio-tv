@@ -1,6 +1,6 @@
 // Settings → Skip intro and credits in headless Chromium, driven with remote
-// keys: reach the row, the on/off switch, each source, the AIOStreams sign-in,
-// persistence across a reload and Back.
+// keys: reach the row, the on/off switch, each source, persistence across a
+// reload and Back.
 //   npm run test:component
 
 const mockAddon = require('../lib/mock-addon.js');
@@ -43,12 +43,6 @@ flow('Settings → Skip intro and credits', async ({ check, cleanup }) => {
     for (let i = 0; i < 4 && !(await onOption()); i++) await press('ArrowUp');
     await press('Enter');
   };
-  const type = async (text) => {
-    await page.waitForSelector('.osk-rows', { timeout: 5000 });
-    await page.keyboard.type(text, { delay: 5 });
-    await page.locator('.osk-key', { hasText: /^Done$/ }).dispatchEvent('click');
-    await page.waitForTimeout(300);
-  };
   const toSkipRow = async () => {
     await page.evaluate(() => window.stremioTV.router.show('settings'));
     await page.waitForTimeout(300);
@@ -67,7 +61,7 @@ flow('Settings → Skip intro and credits', async ({ check, cleanup }) => {
   await check('OK opens the screen', (await title()) === 'Skip intro and credits', await title());
   await check('the first row has focus', (await focused()) === 'enabled');
   await check('the screen says what is sent', (await screenText()).includes('the title\'s IMDb id with its season and episode number is sent to the service you pick; nothing else is.'));
-  await check('by default: on, IntroDB, no AIOStreams rows', JSON.stringify(await rows()) === JSON.stringify(['enabled', 'source'])
+  await check('by default: on, with IntroDB', JSON.stringify(await rows()) === JSON.stringify(['enabled', 'source'])
     && (await row('Skip button').locator('.toggle-pill').textContent()) === 'On' && (await sub('Find segments with')).startsWith('IntroDB'), JSON.stringify(await rows()));
 
   // ---- on / off ----
@@ -85,59 +79,32 @@ flow('Settings → Skip intro and credits', async ({ check, cleanup }) => {
   await press('Enter');
   await press('Escape');
   await check('backing out of the picker changes nothing', (await stored()).skipSource === 'chapters');
-  await choose('My AIOStreams');
-  await check('AIOStreams brings its three rows', (await stored()).skipSource === 'aiostreams'
-    && JSON.stringify(await rows()) === JSON.stringify(['enabled', 'source', 'aio-url', 'aio-user', 'aio-password']), JSON.stringify(await rows()));
-  await check('nothing is set yet, and the source row says so', (await sub('AIOStreams address')) === 'Not set' && (await sub('Configuration UUID or alias')) === 'Not set'
-    && (await sub('Configuration password')) === 'Not set' && (await sub('Find segments with')).includes('needs its address'), await sub('Find segments with'));
-
-  // ---- the AIOStreams sign-in ----
-  await pressUntil('ArrowDown', 'aio-url');
-  await press('Enter');
-  await type('aio.example.com/jellyfin/');
-  await check('the address is stored without /jellyfin, with a scheme', (await stored()).skipAioUrl === 'https://aio.example.com' && (await sub('AIOStreams address')) === 'https://aio.example.com',
-    (await stored()).skipAioUrl);
-  await pressUntil('ArrowDown', 'aio-user');
-  await press('Enter');
-  await type(' my-config ');
-  await check('the user is stored trimmed', (await stored()).skipAioUser === 'my-config' && (await sub('Configuration UUID or alias')) === 'my-config');
-  await pressUntil('ArrowDown', 'aio-password');
-  await press('Enter');
-  await type('hunter2secret');
-  await check('the password is stored and never shown', (await stored()).skipAioPassword === 'hunter2secret'
-    && (await sub('Configuration password')) === 'Set' && !(await screenText()).includes('hunter2'));
-  await check('with all three set the source row is content', !(await sub('Find segments with')).includes('needs'), await sub('Find segments with'));
-  await press('Enter');
-  await page.waitForSelector('.osk-rows');
-  await check('the keyboard does not start from the saved password', !(await page.locator('.modal').last().textContent()).includes('hunter2'));
-  await press('Escape');
-  await check('backing out of the keyboard keeps the password', (await stored()).skipAioPassword === 'hunter2secret');
-  await pressUntil('ArrowUp', 'aio-url');
-  await press('Enter');
-  await page.waitForSelector('.osk-rows');
-  for (let i = 0; i < 30; i++) await page.keyboard.press('Backspace');
-  await page.locator('.osk-key', { hasText: /^Done$/ }).dispatchEvent('click');
-  await page.waitForTimeout(300);
-  await check('an empty address clears it', (await stored()).skipAioUrl === '' && (await sub('AIOStreams address')) === 'Not set');
-  await press('Enter');
-  await type('http://10.0.0.5:3000');
-  await check('a plain http address on the home network is kept as typed', (await stored()).skipAioUrl === 'http://10.0.0.5:3000');
+  await check('the picker offers IntroDB and file chapters, nothing else', await (async () => {
+    await press('Enter');
+    const options = await page.locator('.modal .list-item .li-title').allTextContents();
+    await press('Escape');
+    return options.join('|') === 'IntroDB|File chapters only';
+  })());
 
   // ---- persistence across a reload ----
   await saveJsCoverage();
   await page.reload();
   await page.waitForSelector('.meta-card', { timeout: 10000 });
   await toSkipRow();
-  await check('the Settings row shows the saved state after a reload', (await sub('Skip intro and credits')) === 'On · AIOStreams', await sub('Skip intro and credits'));
+  await check('the Settings row shows the saved state after a reload', (await sub('Skip intro and credits')) === 'On · file chapters only', await sub('Skip intro and credits'));
   await press('Enter');
-  await check('saved values show after a reload', (await sub('AIOStreams address')) === 'http://10.0.0.5:3000'
-    && (await sub('Configuration UUID or alias')) === 'my-config' && (await sub('Configuration password')) === 'Set');
+  await check('the saved source shows after a reload', (await sub('Find segments with')).startsWith('File chapters only'));
+
+  // A source this version does not know (left by another version) reads as IntroDB.
+  await page.evaluate(() => window.stremioTV.Storage.setSettings({ skipSource: 'aiostreams' }));
+  await toSkipRow();
+  await check('an unknown stored source is shown as IntroDB', (await sub('Skip intro and credits')) === 'On · IntroDB');
+  await press('Enter');
 
   // ---- back to IntroDB; Back ----
   await pressUntil('ArrowDown', 'source');
   await choose('IntroDB');
-  await check('IntroDB again: the AIOStreams rows leave, their values stay stored', (await rows()).length === 2
-    && (await stored()).skipSource === 'introdb' && (await stored()).skipAioUser === 'my-config');
+  await check('IntroDB again', (await rows()).length === 2 && (await stored()).skipSource === 'introdb');
   await pressUntil('ArrowUp', 'enabled');
   await press('Enter');
   await press('Escape');

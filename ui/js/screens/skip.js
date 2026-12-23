@@ -1,39 +1,21 @@
-// Settings → Skip intro and credits: the switch, where segments are looked up
-// beyond the file's own chapters, and the sign-in for an AIOStreams instance.
+// Settings → Skip intro and credits: the switch, and where segments are
+// looked up beyond the file's own chapters.
 
 import { el, pickerModal } from '../ui.js';
 import { Storage } from '../storage.js';
-import { oskPrompt } from '../keyboard.js';
 import { icon } from '../icons.js';
 
 const SOURCES = [
   { label: 'IntroDB', value: 'introdb', sub: 'A community database, asked directly. Series with an IMDb id.' },
-  { label: 'My AIOStreams', value: 'aiostreams', sub: 'Your own instance asks IntroDB, AniSkip and others for you.' },
   { label: 'File chapters only', value: 'chapters', sub: 'Nothing is looked up online.' },
 ];
-const SUMMARY = { introdb: 'IntroDB', aiostreams: 'AIOStreams', chapters: 'file chapters only' };
+const SUMMARY = { introdb: 'IntroDB', chapters: 'file chapters only' };
 const sourceOf = (s) => (SUMMARY[s.skipSource] ? s.skipSource : 'introdb');
 
 // One line for the Settings list.
 export function skipSummary(s) {
   return s.skipEnabled ? `On · ${SUMMARY[sourceOf(s)]}` : 'Off';
 }
-
-// The address as the lookup wants it: with a scheme, and without the
-// trailing slash or the /jellyfin part people copy from other apps.
-export function cleanAioUrl(input) {
-  let url = String(input || '').trim();
-  if (!url) return '';
-  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-  return url.replace(/\/+$/, '').replace(/\/jellyfin$/i, '').replace(/\/+$/, '');
-}
-
-const FIELDS = {
-  skipAioUrl: { title: 'AIOStreams address (e.g. https://aiostreams.example.com)', clean: cleanAioUrl },
-  skipAioUser: { title: 'Configuration UUID or alias', clean: (v) => v.trim() },
-  // Never shown again once saved: the keyboard starts empty.
-  skipAioPassword: { title: 'Configuration password (empty to clear)', password: true, clean: (v) => v },
-};
 
 export async function render() {
   const root = el('div', { class: 'screen' });
@@ -63,17 +45,6 @@ export async function render() {
     if (chosen !== null) save({ skipSource: chosen });
   }, { attrs: { 'data-skip': 'source' } });
 
-  async function edit(key) {
-    const field = FIELDS[key];
-    const value = field.password ? '' : Storage.getSettings()[key];
-    const v = await oskPrompt({ title: field.title, password: !!field.password, value });
-    if (v !== null) save({ [key]: field.clean(v) });
-  }
-  const aioUrl = item('AIOStreams address', () => edit('skipAioUrl'), { attrs: { 'data-skip': 'aio-url' } });
-  const aioUser = item('Configuration UUID or alias', () => edit('skipAioUser'), { attrs: { 'data-skip': 'aio-user' } });
-  const aioPassword = item('Configuration password', () => edit('skipAioPassword'), { attrs: { 'data-skip': 'aio-password' } });
-  const aioRows = [aioUrl, aioUser, aioPassword].map((r) => r.node);
-
   list.append(main.node);
 
   function save(patch) {
@@ -94,19 +65,11 @@ export async function render() {
     main.sub.textContent = s.skipEnabled
       ? 'On: the player offers to skip intros, recaps and end credits.'
       : 'Off: the player shows no Skip button and looks nothing up.';
-    const aioReady = s.skipAioUrl && s.skipAioUser && s.skipAioPassword;
     const chosen = SOURCES.find((o) => o.value === src);
-    source.sub.textContent = src === 'aiostreams' && !aioReady
-      ? 'My AIOStreams. It needs its address, configuration and password below before it can be asked.'
-      : `${chosen.label}. ${chosen.sub}`;
-    aioUrl.sub.textContent = s.skipAioUrl || 'Not set';
-    aioUser.sub.textContent = s.skipAioUser || 'Not set';
-    aioPassword.sub.textContent = s.skipAioPassword ? 'Set' : 'Not set';
+    source.sub.textContent = `${chosen.label}. ${chosen.sub}`;
 
     if (s.skipEnabled) { if (!source.node.isConnected) main.node.after(source.node); }
     else source.node.remove();
-    if (s.skipEnabled && src === 'aiostreams') { if (!aioRows[0].isConnected) list.append(...aioRows); }
-    else aioRows.forEach((n) => n.remove());
   }
 
   refresh();
