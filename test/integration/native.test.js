@@ -552,6 +552,45 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   await nativeBridgeChecks();
   await require('../lib/mpris-checks.js').mprisChecks({ page, key, mpvGet, check, waitFor, appExited: () => appExited });
 
+  // ---- Skip button and watched bars on real libmpv: a file with named chapters
+  // (Intro 0-10 s, Part 1, Credits 22-30 s). The episode has no IMDb id, so nothing is
+  // looked up online: the chapters are all the button has. ----
+  await page.evaluate(() => localStorage.removeItem('stv.watched'));
+  await page.evaluate(async (url) => {
+    (await import('./js/player.js')).openPlayer({
+      url, meta: { type: 'series', id: 'mock:series1', name: 'Mock Series' }, videoId: 'mock:series1:1:1', videoLabel: 'S01E01',
+    });
+  }, `${mockAddon.BASE}/sample-chapters.webm`);
+  await check('skip: mpv plays the file with chapters', !!await waitFor(async () => (await mpvGet('time-pos')) > 0.2, { timeout: 20000 }));
+  const chapterTitles = ((await mpvGet('chapter-list')) || []).map((c) => c.title);
+  await check('skip: mpv reports the file\'s chapters', chapterTitles.join() === 'Intro,Part 1,Credits', chapterTitles.join());
+  const skipButton = () => page.evaluate(() => {
+    const b = document.querySelector('#player-root .skip-button');
+    return b && !b.classList.contains('hidden') ? { text: b.textContent.trim(), holds: b.classList.contains('holds-ok') } : null;
+  });
+  const introButton = await waitFor(async () => { const b = await skipButton(); return b?.text === 'Skip intro' ? b : null; }, { timeout: 5000 });
+  await check('skip: the intro chapter brings up the Skip button, holding OK', introButton?.holds === true, JSON.stringify(introButton));
+  await shot('11-skip-intro');
+  await key('Enter');
+  const skipped = await waitFor(async () => (await mpvGet('time-pos')) >= 10, { timeout: 5000 });
+  await check('skip: OK jumps past the intro and playback carries on',
+    !!skipped && (await mpvGet('time-pos')) < 20 && (await mpvGet('pause')) === false, `time-pos=${await mpvGet('time-pos')}`);
+  await check('skip: the button goes once the intro is behind', !!await waitFor(async () => (await skipButton()) === null, { timeout: 3000 }));
+  await page.evaluate(() => window.shell.mpv.command('seek', 23, 'absolute'));
+  const creditsButton = await waitFor(async () => { const b = await skipButton(); return b?.text === 'Skip credits' ? b : null; }, { timeout: 5000 });
+  await check('skip: the credits chapter offers to skip them', !!creditsButton, JSON.stringify(await skipButton()));
+  await page.evaluate(async () => (await import('./js/player.js')).closePlayer());
+  await page.waitForTimeout(500);
+  const watchedEpisode = await page.evaluate(() => JSON.parse(localStorage.getItem('stv.watched') || '{}')['series:mock:series1']?.['mock:series1:1:1']);
+  await check('watched: an episode left during its credits is recorded as watched',
+    watchedEpisode?.done === true && watchedEpisode.time >= 22, JSON.stringify(watchedEpisode));
+  await page.evaluate(() => window.stremioTV.router.show('detail', { type: 'series', id: 'mock:series1' }));
+  await page.waitForSelector('.screen:not(.hidden) .episode-item');
+  const episodeBars = await page.evaluate(() => [...document.querySelectorAll('.screen:not(.hidden) .episode-item')].slice(0, 2)
+    .map((item) => item.querySelector('.progress-strip > div')?.style.width || null));
+  await check('watched: the season list shows a full bar on it and none on the next', episodeBars[0] === '100%' && episodeBars[1] === null, JSON.stringify(episodeBars));
+  await shot('12-watched-bars');
+
   console.log('  ' + shmUsage());
   await check('app still running', !appExited);
   await check('no uncaught page errors', pageErrors.length === 0, pageErrors.join(' | '));

@@ -57,6 +57,7 @@ export class MpvVideo extends EventTarget {
     this.duration = NaN;
     this.error = null;
     this.tracks = [];
+    this.chapters = [];     // mpv `chapter-list`: [{ title, time }]
     this.audioOut = null;   // mpv `audio-out-params`
     this.currentAo = '';
     this._time = 0;
@@ -94,6 +95,7 @@ export class MpvVideo extends EventTarget {
     this.ended = false;
     this.error = null;
     this.duration = NaN;
+    this.chapters = [];
     this._time = 0;
     this._cacheEnd = 0;
     this.stalls = { count: 0, seconds: 0 };
@@ -264,6 +266,10 @@ export class MpvVideo extends EventTarget {
         break;
       case 'track-list':
         this.tracks = Array.isArray(value) ? value : [];
+        break;
+      case 'chapter-list':
+        this.chapters = Array.isArray(value) ? value : [];
+        this._emit('chapterschange');
         break;
       case 'audio-out-params':
         // Keep showing the real output while it's let go for a pause.
