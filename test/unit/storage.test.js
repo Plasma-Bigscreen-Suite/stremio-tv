@@ -155,3 +155,18 @@ test('the guest profile keeps nothing', async () => {
   assert.equal(Storage.getRating('movie', 'g'), 0);
   assert.equal(store.length, 0);
 });
+
+test('the connection rate is the fastest download seen in the last month', async () => {
+  const { Storage } = await fresh();
+  assert.equal(Storage.connectionRate(), 0);
+  Storage.noteConnectionRate(50e6);
+  Storage.noteConnectionRate(20e6); // slower: not what the connection can do
+  assert.equal(Storage.connectionRate(), 50e6);
+  Storage.noteConnectionRate(80e6);
+  assert.equal(Storage.connectionRate(), 80e6);
+  // an old measurement says nothing about today's connection
+  store.setItem('stv.connection', JSON.stringify({ bps: 80e6, at: Date.now() - 31 * 86400000 }));
+  assert.equal(Storage.connectionRate(), 0);
+  Storage.noteConnectionRate(10e6);
+  assert.equal(Storage.connectionRate(), 10e6);
+});

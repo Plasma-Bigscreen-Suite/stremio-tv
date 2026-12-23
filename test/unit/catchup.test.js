@@ -92,3 +92,19 @@ test('the stream bitrate is the file average when its size is known', async () =
   assert.equal(streamBitrate({ 'video-bitrate': 5e6, 'audio-bitrate': 5e5 }), 5.5e6);
   assert.equal(streamBitrate({ 'file-size': 0, duration: 100 }), null);
 });
+
+test('a stream far slower than the connection has been is slow at its source', async () => {
+  const { slowSource } = await load();
+  // the connection has carried 100 Mbit; this 40 Mbit stream arrives at 20
+  assert.equal(slowSource({ rateBps: 20 * MBIT, bitrateBps: 40 * MBIT, bestBps: 100 * MBIT }), true);
+  // nothing arriving at all
+  assert.equal(slowSource({ rateBps: 0, bitrateBps: 40 * MBIT, bestBps: 100 * MBIT }), true);
+  // the connection has never been fast enough for this stream: it is too big
+  assert.equal(slowSource({ rateBps: 20 * MBIT, bitrateBps: 40 * MBIT, bestBps: 30 * MBIT }), false);
+  // close to the connection's best: that is the connection's speed today
+  assert.equal(slowSource({ rateBps: 30 * MBIT, bitrateBps: 40 * MBIT, bestBps: 50 * MBIT }), false);
+  // nothing known about the connection, the stream or the rate
+  assert.equal(slowSource({ rateBps: 20 * MBIT, bitrateBps: 40 * MBIT, bestBps: 0 }), false);
+  assert.equal(slowSource({ rateBps: 20 * MBIT, bitrateBps: null, bestBps: 100 * MBIT }), false);
+  assert.equal(slowSource({ rateBps: null, bitrateBps: 40 * MBIT, bestBps: 100 * MBIT }), false);
+});

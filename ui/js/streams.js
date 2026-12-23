@@ -38,7 +38,8 @@ function streamLabel(addon, stream) {
 let activeFlow = null;
 
 // Entry point. meta required; video required for series (null for movies).
-export async function playFlow(meta, video, { resumeTime, preferBinge, hint } = {}) {
+// slowUrl: a stream that was just too slow to watch; the list marks it.
+export async function playFlow(meta, video, { resumeTime, preferBinge, hint, slowUrl } = {}) {
   if (activeFlow) return {status: 'busy'};
   const flow = (activeFlow = { cancelled: false, ctrl: new AbortController() });
   const finish = () => { if (activeFlow === flow) activeFlow = null; };
@@ -78,7 +79,7 @@ export async function playFlow(meta, video, { resumeTime, preferBinge, hint } = 
     }
   }
 
-  pickStream(meta, video, streams, { resumeTime, hint, onDone: finish });
+  pickStream(meta, video, streams, { resumeTime, hint, slowUrl, onDone: finish });
   return {status: 'stream_selection'};
 }
 
@@ -107,7 +108,7 @@ function openLoadingModal(text, onCancel) {
   };
 }
 
-function pickStream(meta, video, streams, { resumeTime, hint, onDone } = {}) {
+function pickStream(meta, video, streams, { resumeTime, hint, slowUrl, onDone } = {}) {
   const body = el('div', { class: 'modal-body' });
   const label = videoLabel(video);
   const modal = el('div', { class: 'modal', style: 'min-width: 900px' },
@@ -116,13 +117,18 @@ function pickStream(meta, video, streams, { resumeTime, hint, onDone } = {}) {
     body);
   const handle = openModal(modal, { onClose: () => onDone && onDone() });
 
+  let first = null;
   streams.forEach((entry) => {
     const { addon, stream } = entry;
     const { name, desc } = streamLabel(addon, stream);
     const reason = streamUnplayableReason(stream);
+    const slow = !!slowUrl && resolveStreamUrl(stream) === slowUrl;
+    const warning = reason || (slow ? 'This one was slow just now' : '');
     const item = el('button', { class: 'focusable list-item' },
       el('div', { class: 'li-title', text: name }),
-      el('div', { class: 'li-sub', text: (desc || '') + (reason ? `\n⚠ ${reason}` : '') }));
+      el('div', { class: 'li-sub', text: (desc || '') + (warning ? `\n⚠ ${warning}` : '') }));
+    // The list opens on the first stream that isn't the slow one.
+    if (!slow && !first) first = item;
     item.addEventListener('click', () => {
       if (streamUnplayableReason(stream)) {
         toast(streamUnplayableReason(stream), 'error', 5000);
@@ -133,7 +139,8 @@ function pickStream(meta, video, streams, { resumeTime, hint, onDone } = {}) {
     });
     body.append(item);
   });
-  Nav.focusFirst(modal);
+  if (slowUrl && first) Nav.focus(first);
+  else Nav.focusFirst(modal);
 }
 
 function startPlayback(meta, video, entry, { resumeTime } = {}) {
@@ -163,7 +170,7 @@ function play(meta, video, source, { resumeTime, onFail } = {}) {
     resumeTime,
     nextVideo: nextVideoOf(meta, video),
     onNext: (nextVideo) => playFlow(meta, nextVideo, { preferBinge: source.bingeGroup }),
-    onSwitchStream: (time, hint) => playFlow(meta, video, { resumeTime: time, hint }),
+    onSwitchStream: (time, hint, slowUrl) => playFlow(meta, video, { resumeTime: time, hint, slowUrl }),
     onFail,
   });
 }

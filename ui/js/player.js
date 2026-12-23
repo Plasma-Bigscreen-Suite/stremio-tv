@@ -16,7 +16,7 @@ import {
 } from './mpv-video.js';
 import { iconSvg } from './icons.js';
 import { createStatsPanel } from './stats.js';
-import { estimateCatchUp, hopeless, RateMeter, streamBitrate, fmt } from './catchup.js';
+import { estimateCatchUp, hopeless, slowSource, RateMeter, streamBitrate, fmt } from './catchup.js';
 import { publishState, setCommandHandler, IDLE_STATE } from './homeassistant.js';
 import { episodeFields } from './bridge-protocol.js';
 
@@ -34,7 +34,8 @@ export function isPlayerOpen() {
 }
 
 // ctx: { url, meta, videoId, videoLabel, streamTitle, source, resumeTime, nextVideo,
-//        onNext, onSwitchStream(time, hint), onFail() }
+//        onNext, onSwitchStream(time, hint, slowUrl), onFail() }
+// slowUrl: the stream to steer away from, when it was slow at its source.
 // onFail replaces the error message when the stream never starts.
 export function openPlayer(ctx) {
   if (session) closePlayer();
@@ -480,10 +481,11 @@ export function openPlayer(ctx) {
     if (wantPaused !== video.paused) togglePlay();
   });
 
-  // ---- catch-up watchdog: a stream this connection can't keep up with ----
+  // ---- catch-up watchdog: a stream that arrives too slowly to play ----
   // Once it has stalled, measure the download speed against the stream's
   // bitrate; if no reasonable wait would let it play through, offer once to
-  // pick a smaller stream.
+  // pick another stream: any other when this one is slow at its source (the
+  // connection has done better), a smaller one when the connection is.
   if (video.isNative && video.mpv.getMany) {
     const meter = new RateMeter(15);
     let offered = false;
@@ -495,6 +497,8 @@ export function openPlayer(ctx) {
       if (session !== s) return;
       const cache = p['demuxer-cache-state'] || {};
       meter.add(cache);
+      const bestBps = Storage.connectionRate();
+      if (meter.count >= WATCH_MIN_SAMPLES) Storage.noteConnectionRate(meter.bps);
       stalledPolls = p['paused-for-cache'] ? stalledPolls + 1 : 0;
       const struggling = stalledPolls >= 2 || (video.stalls?.count || 0) >= 2;
       if (!struggling || meter.count < WATCH_MIN_SAMPLES) return;
@@ -505,12 +509,32 @@ export function openPlayer(ctx) {
       });
       if (!hopeless(est)) return;
       offered = true;
-      offerSmallerStream(est, meter.bps, streamBitrate(p));
+      const rates = { rateBps: meter.bps, bitrateBps: streamBitrate(p), bestBps };
+      if (slowSource(rates)) offerAnotherStream(rates);
+      else offerSmallerStream(est, rates.rateBps, rates.bitrateBps);
     }, WATCH_MS);
   }
 
+  const mbps = (b) => `${(b / 1e6).toFixed(1)} Mbps`;
+
+  // The stream's source is the slow part: a smaller file from the same place
+  // would crawl as well, so the advice is another stream, and which to avoid.
+  async function offerAnotherStream({ rateBps, bitrateBps, bestBps }) {
+    const why = (rateBps > 0 ? `It arrives at ${mbps(rateBps)} and needs ${mbps(bitrateBps)}.` : 'No data is arriving from it.')
+      + ` Your connection has reached ${mbps(bestBps)}, so it is the stream's source that is slow.`;
+    const choice = await pickerModal('This stream is slow', [
+      { label: 'Pick another stream', sub: why, value: 'switch' },
+      { label: 'Keep watching', sub: 'Stalls will continue', value: 'keep' },
+    ], { selectedValue: 'switch' });
+    if (choice === 'switch' && session === s && ctx.onSwitchStream) {
+      const time = video.currentTime;
+      closePlayer();
+      ctx.onSwitchStream(time, 'That stream was slow at its source, not because of your connection. Pick another one.', ctx.url);
+    }
+    bumpAutohide();
+  }
+
   async function offerSmallerStream(est, rateBps, bitrateBps) {
-    const mbps = (b) => `${(b / 1e6).toFixed(1)} Mbps`;
     const gb = est.maxBytes > 0 ? ` — pick one under about ${(est.maxBytes / 1e9).toFixed(1)} GB` : '';
     const why = !isFinite(est.waitS) ? 'No data is arriving from this stream.'
       : `Your connection gives ${mbps(rateBps)}; this stream needs ${mbps(bitrateBps)}.`

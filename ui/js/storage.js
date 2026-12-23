@@ -15,11 +15,13 @@ const KEYS = {
   searchHistory: 'stv.searchHistory',
   profiles: 'stv.profiles',
   activeProfile: 'stv.activeProfile',
+  connection: 'stv.connection',
 };
 const MAIN_PROFILE = 'main';
 const GUEST_PROFILE = 'guest';
 const PROFILE_DATA = ['library', 'ratings', 'searchHistory'];
 const SEARCH_HISTORY_MAX = 20;
+const CONNECTION_MAX_AGE_MS = 30 * 86400000; // connections change; forget after a month
 
 function read(key, fallback) {
   try {
@@ -152,6 +154,17 @@ export const Storage = {
     pwrite('searchHistory', [q, ...rest].slice(0, SEARCH_HISTORY_MAX));
   },
   clearSearchHistory: () => pwrite('searchHistory', []),
+
+  // ---- connection: the fastest download seen on this box, { bps, at } ----
+  // What the connection can do, as far as playback has shown: a stream that
+  // arrives much slower than this is slow at its source.
+  connectionRate() {
+    const c = read(KEYS.connection, null);
+    return c && c.bps > 0 && Date.now() - c.at < CONNECTION_MAX_AGE_MS ? c.bps : 0;
+  },
+  noteConnectionRate(bps) {
+    if (bps > this.connectionRate()) write(KEYS.connection, { bps, at: Date.now() });
+  },
 
   // ---- library / watch progress ----
   // entries keyed `${type}:${id}`:
