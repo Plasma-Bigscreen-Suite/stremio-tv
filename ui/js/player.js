@@ -486,6 +486,15 @@ export function openPlayer(ctx) {
       duration: video.duration,
       source: ctx.source || null,
     });
+    // The record above is per title; this one keeps every episode's own bar.
+    Storage.saveWatched({
+      type: ctx.meta.type,
+      id: ctx.meta.id,
+      videoId: ctx.videoId || null,
+      time: video.currentTime,
+      duration: video.duration,
+      creditsStart: s.skip?.creditsStart(),
+    });
   }
   s.saveProgress = saveProgress;
   s.saveTimer = setInterval(saveProgress, 5000);
