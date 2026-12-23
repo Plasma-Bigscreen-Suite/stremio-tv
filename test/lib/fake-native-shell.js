@@ -43,6 +43,8 @@ module.exports = function installFakeNativeShell(options) {
           // TrueHD/EAC3 bitstream to the receiver through PipeWire.
           emit(subs.prop, 'current-ao', 'pipewire');
           emit(subs.prop, 'audio-out-params', { format: 'spdif-eac3', samplerate: 192000 });
+          // The file's chapters: none, unless a test sets window.__fakeMpv.chapters first.
+          emit(subs.prop, 'chapter-list', window.__fakeMpv.chapters);
           emit(subs.loaded);
           state.timer = setInterval(() => {
             if (state.pause) return;
@@ -103,6 +105,7 @@ module.exports = function installFakeNativeShell(options) {
 
   window.__fakeMpv = {
     state, log,
+    chapters: [],
     emit: (name, value) => emit(subs.prop, name, value),
     // The file ends the way mpv reports it: eof, error (with mpv's message), stop ...
     end: (reason, error = '') => {

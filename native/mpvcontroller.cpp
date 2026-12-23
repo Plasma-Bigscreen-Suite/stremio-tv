@@ -11,6 +11,7 @@ const char *const kObserved[] = {
     "pause", "time-pos", "duration", "demuxer-cache-time", "paused-for-cache",
     "seeking", "eof-reached", "speed", "track-list", "audio-codec-name",
     "audio-out-params", "current-ao", "idle-active",
+    "chapter-list", // the Skip button reads intros and credits from named chapters
 };
 // High-frequency properties: forwarded at most every 250 ms.
 const QSet<QString> kThrottled = { "time-pos", "demuxer-cache-time" };
