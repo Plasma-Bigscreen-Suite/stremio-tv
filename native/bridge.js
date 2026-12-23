@@ -70,10 +70,12 @@
       window.shell = {
         isNative: true,
         testMode: native.testMode,
-        proxyFetch: (url) => new Promise((resolve) => {
+        // { headers } is optional: a sign-in for an API that does not answer cross-origin requests.
+        proxyFetch: (url, { headers } = {}) => new Promise((resolve) => {
           const id = ++fetchSeq;
           pendingFetches.set(id, resolve);
-          native.proxyFetch(String(url), id);
+          if (headers) native.fetchWithHeaders(String(url), id, headers);
+          else native.proxyFetch(String(url), id);
         }),
         readClipboard: () => new Promise((resolve) => native.readClipboard(resolve)),
         quit: () => native.quit(),

@@ -31,6 +31,9 @@ public:
 
     // Fetch text (subtitles) without CORS; answers via proxyFetchDone(id, …).
     Q_INVOKABLE void proxyFetch(const QString &url, int requestId);
+    // The same with request headers (a sign-in, for an API that does not answer
+    // cross-origin requests).
+    Q_INVOKABLE void fetchWithHeaders(const QString &url, int requestId, const QVariantMap &headers);
     Q_INVOKABLE QString readClipboard() const;
     Q_INVOKABLE void quit();
     // Inhibit the screensaver only while something is playing.

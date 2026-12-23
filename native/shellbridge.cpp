@@ -64,6 +64,10 @@ bool ShellBridge::windowed() const { return envFlag("STREMIO_TV_WINDOWED"); }
 bool ShellBridge::testMode() const { return envFlag("STREMIO_TV_TEST"); }
 
 void ShellBridge::proxyFetch(const QString &url, int requestId) {
+    fetchWithHeaders(url, requestId, {});
+}
+
+void ShellBridge::fetchWithHeaders(const QString &url, int requestId, const QVariantMap &headers) {
     const QUrl target(url);
     if (target.scheme() != QLatin1String("http") && target.scheme() != QLatin1String("https")) {
         emit proxyFetchDone(requestId, { { "ok", false }, { "status", 0 }, { "contentType", "" },
@@ -72,6 +76,14 @@ void ShellBridge::proxyFetch(const QString &url, int requestId) {
     }
     QNetworkRequest request(target);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    for (auto it = headers.cbegin(); it != headers.cend(); ++it) {
+        const QByteArray name = it.key().toLatin1();
+        const QByteArray value = it.value().toString().toUtf8();
+        // A header that would break out of its line is left out.
+        if (name.isEmpty() || name.contains(':') || name.contains('\r') || name.contains('\n')
+            || value.contains('\r') || value.contains('\n')) continue;
+        request.setRawHeader(name, value);
+    }
     QNetworkReply *reply = net_->get(request);
     connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received, qint64) {
         if (received > kMaxFetchBytes) reply->abort();
