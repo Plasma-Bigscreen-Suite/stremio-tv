@@ -168,9 +168,16 @@ module.exports = function installFakeNativeShell(options) {
     cancel: (id) => emit(bridgeSubs.cancel, id),
   });
   window.__quits = 0;
+  // The box's updater: answers each run from `answers`, or "unavailable" when none is queued.
+  const fakeUpdate = (window.__fakeUpdate = { runs: [], answers: [] });
   window.shell = {
     isNative: true,
     testMode: true,
+    version: '1.2.3',
+    update: (force) => {
+      fakeUpdate.runs.push(force);
+      return new Promise((resolve) => setTimeout(() => resolve(fakeUpdate.answers.shift() || { state: 'unavailable', detail: '' }), 300));
+    },
     quit: () => { window.__quits++; },
     setPlaybackActive: () => {},
     systemStats: () => Promise.resolve({ cpu: 97, process: 380, cores: 4 }),

@@ -3,12 +3,14 @@
 // `window.shell` for the web UI: exposed over QWebChannel and wrapped by
 // bridge.js.
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
 class QNetworkAccessManager;
+class QTimer;
 
 class ShellBridge : public QObject {
     Q_OBJECT
@@ -17,6 +19,7 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QString injectScript READ injectScript CONSTANT)
     Q_PROPERTY(bool windowed READ windowed CONSTANT)
     Q_PROPERTY(bool testMode READ testMode CONSTANT)
+    Q_PROPERTY(QString version READ version CONSTANT)
     // True while mpv's video should show through the page.
     Q_PROPERTY(bool videoLayer READ videoLayer NOTIFY videoLayerChanged)
 public:
@@ -27,6 +30,7 @@ public:
     QString injectScript() const;
     bool windowed() const;
     bool testMode() const;
+    QString version() const;
     bool videoLayer() const { return videoLayer_; }
 
     // Fetch text (subtitles) without CORS; answers via proxyFetchDone(id, …).
@@ -43,12 +47,19 @@ public:
     // cpu (all cores, %), process (this app incl. mpv, % of one core),
     // cores, and gpu (% busy, where the driver reports it, e.g. amdgpu).
     Q_INVOKABLE QVariantMap systemStats();
+    // Ask the box's updater (native/packaging/auto-update) to run now: a request file in
+    // the cache folder, which a systemd path unit outside the sandbox watches. force
+    // installs the latest release again even when the version matches. Answers once via
+    // updateDone: state is "current", "installed", "failed", or "unavailable" when
+    // nothing took the request (no updater on this box); detail is a version or a reason.
+    Q_INVOKABLE void startUpdate(bool force);
 
 signals:
     void proxyFetchDone(int requestId, const QVariantMap &result);
     void windowBlur();
     void windowFocus();
     void videoLayerChanged();
+    void updateDone(const QVariantMap &result);
 
 private:
     QNetworkAccessManager *net_;
@@ -59,4 +70,7 @@ private:
     quint64 lastCpuTotal_ = 0, lastCpuIdle_ = 0, lastProcTicks_ = 0;
     qint64 lastStatsMs_ = 0;
     void updateInhibit();
+    QTimer *updateTimer_ = nullptr;
+    QElapsedTimer updateClock_;
+    void pollUpdate();
 };

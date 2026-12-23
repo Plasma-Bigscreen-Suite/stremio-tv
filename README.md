@@ -104,10 +104,15 @@ This installs a small updater in `~/.local/bin` and a systemd user timer that ru
 day and ten minutes after start-up. It compares the installed version with the latest release,
 downloads the bundle for the box, checks it against the release's `SHA256SUMS` and installs
 it. Playback is not interrupted: the new version starts the next time the app is opened.
-Run `stremio-tv-update` to update right away, `journalctl --user -u stremio-tv-update` to see
-what it did, and the same script with `--remove` to turn it off. If the release checksum is
+To update right away, open **Settings → Update Stremio TV** in the app, or run
+`stremio-tv-update` on the box. If the newest release is already installed, the app offers to
+install it again; `stremio-tv-update --force` does the same from a terminal. The app only leaves
+a request in its own cache folder, which the updater watches: it gets no extra permission.
+`journalctl --user -u stremio-tv-update` shows what the updater did, and the install script with
+`--remove` turns it off. If the release checksum is
 unavailable or incorrect, the updater leaves the installed version in place and retries on
-the next timer run. Rerun the install command above to replace an older updater script.
+the next timer run. Rerun the install command above to replace an older updater script; one
+installed before the Settings row existed does not answer it.
 
 ## First start & AIOStreams
 

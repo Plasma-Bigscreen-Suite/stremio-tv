@@ -180,6 +180,39 @@ export async function render({ router }) {
     }
   });
 
+  // Update now (native shell; the box's updater does the work)
+  if (window.shell?.update) {
+    const version = window.shell.version;
+    const idle = `${version ? `Version ${version}. ` : ''}Checks for a new release and installs it now. ` +
+      'The new version starts the next time the app is opened.';
+    let busy = false;
+    const item = settingItem('Update Stremio TV', idle, async () => {
+      if (busy) return;
+      busy = true;
+      const sub = item.querySelector('.li-sub');
+      const run = async (force) => {
+        sub.textContent = force ? 'Installing the latest release again…' : 'Checking for a new release…';
+        const result = await window.shell.update(force);
+        sub.textContent = idle;
+        return result;
+      };
+      let result = await run(false);
+      // Already the newest: offer to install it again anyway.
+      if (result.state === 'current' &&
+          await confirmModal(`Stremio TV ${result.detail} is already the newest release.`, { okLabel: 'Install it again', cancelLabel: 'Close' })) {
+        result = await run(true);
+      }
+      if (result.state === 'installed') {
+        toast(`Stremio TV ${result.detail} is installed. It starts the next time the app is opened.`, 'info', 8000);
+      } else if (result.state === 'unavailable') {
+        toast('Updates are not set up on this box. Run the auto-update install command from the README once.', 'error', 8000);
+      } else if (result.state === 'failed') {
+        toast(result.detail || 'The update failed.', 'error', 8000);
+      }
+      busy = false;
+    }, { attrs: { 'data-setting': 'update' } });
+  }
+
   // About + exit
   settingItem('About', 'Stremio TV — a remote-first Stremio client for Plasma Bigscreen. Addon-protocol compatible (AIOStreams, Cinemeta, …).', () => {});
   settingItem('Exit Stremio TV', 'Close the app and return to the Bigscreen launcher', async () => {

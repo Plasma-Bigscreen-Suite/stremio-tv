@@ -10,6 +10,7 @@
 // With mosquitto installed (the dev container), also tests the Home Assistant
 // MQTT link against a real broker.
 
+const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const { spawn, execFile } = require('child_process');
@@ -73,6 +74,8 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     env: {
       ...process.env,
       STREMIO_TV_TEST: '1',
+      // No updater runs here: give up on an unanswered update request quickly.
+      STREMIO_TV_UPDATE_ACK_MS: '1500',
       QTWEBENGINE_REMOTE_DEBUGGING: `127.0.0.1:${CDP_PORT}`,
       // A container's /dev/shm is 64 MB. Chromium keeps its shared memory there (compositor
       // frames, and a 2 MB pipe per file:// load), and a page reload ran it out: module loads
@@ -465,6 +468,36 @@ flow('native shell end to end', async ({ check, cleanup }) => {
 
   // ---- Clipboard bridge ----
   await check('readClipboard works over the bridge', typeof (await page.evaluate(() => window.shell.readClipboard())) === 'string');
+
+  // ---- Settings → Update Stremio TV: the request file the box's updater watches ----
+  {
+    const cache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
+    const request = path.join(cache, 'stremio-tv-update.request');
+    const status = path.join(cache, 'stremio-tv-update.status');
+    await check('the shell reports its version', /^\d+\.\d+/.test(await page.evaluate(() => window.shell.version)));
+    const unanswered = await page.evaluate(() => window.shell.update(false));
+    await check('with no updater on the box an update request is withdrawn',
+      unanswered.state === 'unavailable' && !fs.existsSync(request), JSON.stringify(unanswered));
+
+    // The updater, played here: take the request, answer with a new version.
+    await page.evaluate(() => {
+      document.getElementById('toast-root').innerHTML = '';
+      document.querySelector('.screen:not(.hidden) [data-setting="update"]').focus();
+    });
+    await key('Enter');
+    let asked = '';
+    for (let i = 0; i < 50 && !asked; i++) {
+      await page.waitForTimeout(100);
+      if (fs.existsSync(request)) asked = fs.readFileSync(request, 'utf8');
+    }
+    await check('OK on Update Stremio TV leaves a request for the updater', asked === 'check\n', JSON.stringify(asked));
+    fs.rmSync(request, { force: true });
+    fs.writeFileSync(status, 'installed 99.0.0\n');
+    await page.waitForFunction(() => !!document.querySelector('#toast-root .toast'), undefined, { timeout: 5000 }).catch(() => {});
+    const said = await page.evaluate(() => [...document.querySelectorAll('#toast-root .toast')].map((t) => t.textContent).join(' | '));
+    await check('the updater\'s answer reaches the screen', said.startsWith('Stremio TV 99.0.0 is installed.'), said);
+    fs.rmSync(status, { force: true });
+  }
 
   // ---- Subtitle proxy fetch ----
   const fetched = await page.evaluate((u) => window.shell.proxyFetch(u), `${mockAddon.BASE}/sample.srt`);
