@@ -375,3 +375,83 @@ test('profiles: cached, quiet on failure, ignored when aborted', async () => {
   assert.equal(await loadProfile(person({ tmdbId: 23 }), { meta, tmdbKey: V3, signal: ctrl.signal, fetchJson: slow }), null);
   assert.equal(await loadProfile(person({ tmdbId: 24 }), { tmdbKey: V3, fetchJson: tmdb({ '/person/24': {} }).fetchJson }) !== null, true, 'works without a meta');
 });
+
+// ---- through a proxy ---------------------------------------------------------
+
+const MF = { kind: 'mediaflow', ready: true, base: 'https://mf.example', user: '', password: 'pw' };
+const AIO = { kind: 'aiostreams', ready: true, base: 'https://aio.example', user: 'admin', password: 'pw' };
+const target = (url) => new URL(url).searchParams.get('d');
+
+test('with a proxy, TMDB is only ever asked through it, photos included', async () => {
+  const { loadCastExtras, loadProfile } = await load();
+  install();
+  const urls = [];
+  const fetchJson = async (url, opts = {}) => {
+    urls.push([url, opts.headers]);
+    const path = new URL(target(url)).pathname.replace(/^\/3/, '');
+    if (path === '/movie/603/credits') return movieCredits;
+    if (path === '/person/1') return combined;
+    throw new Error('HTTP 404');
+  };
+  const meta = movie({ moviedb_id: 603 });
+  const x = await loadCastExtras({ meta, tmdbKey: V4, proxy: MF, fetchJson });
+  assert.equal(urls.length, 1);
+  assert.ok(urls[0][0].startsWith('https://mf.example/proxy/stream?'), urls[0][0]);
+  assert.equal(target(urls[0][0]), 'https://api.themoviedb.org/3/movie/603/credits');
+  assert.equal(new URL(urls[0][0]).searchParams.get('h_authorization'), `Bearer ${V4}`);
+  assert.equal(urls[0][1], undefined, 'the token is not sent as a browser header');
+  const photos = [...x.cast.people, ...x.cast.crew].map((p) => p.photo).filter(Boolean);
+  assert.ok(photos.length >= 3);
+  for (const p of photos) assert.ok(p.startsWith('https://mf.example/proxy/stream?') && target(p).startsWith('https://image.tmdb.org/t/p/w185/'), p);
+  const profile = await loadProfile(person(), { meta, tmdbKey: V3, proxy: MF, fetchJson });
+  assert.equal(target(urls[1][0]), `https://api.themoviedb.org/3/person/1?append_to_response=combined_credits&api_key=${V3}`);
+  assert.equal(target(profile.photo), 'https://image.tmdb.org/t/p/w342/p.jpg');
+  for (const [u] of urls) assert.equal(new URL(u).host, 'mf.example');
+});
+
+test('the AIOStreams proxy is used the same way', async () => {
+  const { loadCastExtras } = await load();
+  install();
+  const urls = [];
+  const x = await loadCastExtras({ meta: movie({ moviedb_id: 603 }), tmdbKey: V3, proxy: AIO, fetchJson: async (url) => { urls.push(url); return movieCredits; } });
+  assert.match(urls[0], /^https:\/\/aio\.example\/api\/v1\/proxy\/u\.[\w-]+\.[\w-]+$/);
+  assert.match(x.cast.people[0].photo, /^https:\/\/aio\.example\/api\/v1\/proxy\/u\./);
+});
+
+test('a proxy that is picked but incomplete means TMDB is not asked at all', async () => {
+  const { loadCastExtras, loadProfile, hasProfile } = await load();
+  install();
+  const half = { kind: 'mediaflow', ready: false, base: 'https://mf.example', user: '', password: '' };
+  const calls = installFetch(() => { throw new Error('no request expected'); });
+  const t = tmdb({ '/movie/603/credits': movieCredits, '/person/1': combined });
+  assert.deepEqual(await loadCastExtras({ meta: movie({ moviedb_id: 603 }), tmdbKey: V3, proxy: half, fetchJson: t.fetchJson }), EMPTY);
+  assert.equal(hasProfile(person(), { tmdbKey: V3, proxy: half }), false);
+  assert.equal(await loadProfile(person(), { meta: movie(), tmdbKey: V3, proxy: half, fetchJson: t.fetchJson }), null);
+  assert.equal(calls.length + t.calls.length, 0);
+});
+
+test('answers fetched directly are not reused once a proxy is set', async () => {
+  const { loadCastExtras } = await load();
+  install();
+  const meta = movie({ moviedb_id: 603 });
+  const direct = await loadCastExtras({ meta, tmdbKey: V3, fetchJson: async () => movieCredits });
+  assert.match(direct.cast.people[0].photo, /^https:\/\/image\.tmdb\.org\//);
+  const viaProxy = await loadCastExtras({ meta, tmdbKey: V3, proxy: MF, fetchJson: async () => movieCredits });
+  assert.match(viaProxy.cast.people[0].photo, /^https:\/\/mf\.example\//);
+});
+
+test('a failed request is logged without the address, which can carry a password', async () => {
+  const { loadCastExtras } = await load();
+  install();
+  const seen = [];
+  const original = console.debug;
+  console.debug = (...a) => seen.push(a.join(' '));
+  try {
+    await loadCastExtras({ meta: movie({ moviedb_id: 603 }), tmdbKey: V3, proxy: AIO, fetchJson: async (url) => { throw new Error(`HTTP 401 from ${url}`); } });
+  } finally {
+    console.debug = original;
+  }
+  assert.equal(seen.length, 1);
+  assert.match(seen[0], /HTTP 401 from https:\/\/aio\.example\b/);
+  assert.ok(!/proxy\/u\./.test(seen[0]) && !seen[0].includes(V3), seen[0]);
+});

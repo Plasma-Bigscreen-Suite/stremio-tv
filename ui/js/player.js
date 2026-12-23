@@ -618,8 +618,8 @@ export function openPlayer(ctx) {
       title,
       subtitle: ctx.videoLabel || '',
       tabs: castOpts.tabs,
-      hasProfile: (person) => hasProfile(person, { tmdbKey: castOpts.tmdbKey }),
-      loadProfile: (person, signal) => loadProfile(person, { meta: ctx.meta, tmdbKey: castOpts.tmdbKey, signal }),
+      hasProfile: (person) => hasProfile(person, { tmdbKey: castOpts.tmdbKey, proxy: castOpts.proxy }),
+      loadProfile: (person, signal) => loadProfile(person, { meta: ctx.meta, tmdbKey: castOpts.tmdbKey, proxy: castOpts.proxy, signal }),
       onClose: () => c.closePanel(),
     });
     // Under the title and the control bar, which its dark backing would dim.
@@ -722,7 +722,7 @@ export function openPlayer(ctx) {
       async loadExtras() {
         const got = await loadCastExtras({
           meta: ctx.meta, videoId: ctx.videoId, duration: video.duration,
-          tmdbKey: castOpts.tmdbKey, tabs: castOpts.tabs, signal: abort.signal,
+          tmdbKey: castOpts.tmdbKey, proxy: castOpts.proxy, tabs: castOpts.tabs, signal: abort.signal,
         });
         if (abort.signal.aborted) return;
         extras = got;

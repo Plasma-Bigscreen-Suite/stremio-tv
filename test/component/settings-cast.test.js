@@ -121,6 +121,54 @@ flow('Settings → Cast & more', async ({ check, cleanup }) => {
   await page.waitForTimeout(300);
   await check('an empty entry clears the TMDB key', (await stored()).castTmdbKey === '' && (await sub('TMDB API key')).startsWith('Not set.'));
 
+  // ---- proxy for TMDB requests ----
+  const has = (name) => page.locator(`.screen:not(.hidden) [data-cast="${name}"]`).count();
+  await pressUntil('ArrowDown', 'proxy');
+  await check('TMDB requests go directly by default, with no proxy rows',
+    (await sub('Send TMDB requests')).startsWith('Directly.') && (await has('proxy-url')) + (await has('proxy-user')) + (await has('proxy-password')) === 0,
+    await sub('Send TMDB requests'));
+  await choose('MediaFlow proxy');
+  await check('picking MediaFlow shows its address and password rows, and says what is missing',
+    (await stored()).castProxy === 'mediaflow' && (await has('proxy-url')) === 1 && (await has('proxy-password')) === 1 && (await has('proxy-user')) === 0
+    && (await sub('Send TMDB requests')).includes('needs an address and a password')
+    && (await sub('Send TMDB requests')).includes('nothing is asked of TMDB') && (await focusedCast()) === 'proxy',
+    await sub('Send TMDB requests'));
+  await pressUntil('ArrowDown', 'proxy-url');
+  await press('Enter');
+  await typeKey('mf.example');
+  await check('the proxy address is stored and shown',
+    (await stored()).castProxyUrl === 'mf.example' && (await sub('Proxy address')).startsWith('https://mf.example.'), await sub('Proxy address'));
+  await pressUntil('ArrowDown', 'proxy-password');
+  await press('Enter');
+  await typeKey('hunter2pw');
+  await check('the proxy password is stored and never shown',
+    (await stored()).castProxyPassword === 'hunter2pw' && (await sub('Proxy password')).startsWith('Set.')
+    && !(await page.locator('.screen:not(.hidden)').textContent()).includes('hunter2pw'), await sub('Proxy password'));
+  await check('a complete proxy reads as in use',
+    (await sub('Send TMDB requests')) === 'MediaFlow proxy. TMDB sees the proxy’s address, not this device’s.', await sub('Send TMDB requests'));
+  await press('Enter');
+  await page.waitForSelector('.osk-rows');
+  await check('the keyboard opens empty for the password',
+    !(await page.locator('.osk-display').textContent()).includes('hunter2pw'));
+  await press('Escape');
+  await check('backing out of the keyboard keeps the password', (await stored()).castProxyPassword === 'hunter2pw');
+  await pressUntil('ArrowUp', 'proxy');
+  await choose('AIOStreams proxy');
+  await check('AIOStreams also asks for a user',
+    (await stored()).castProxy === 'aiostreams' && (await has('proxy-user')) === 1
+    && (await sub('Send TMDB requests')).includes('needs an address, a user and a password'), await sub('Send TMDB requests'));
+  await pressUntil('ArrowDown', 'proxy-user');
+  await press('Enter');
+  await typeKey('admin');
+  await check('the proxy user is stored and the proxy is complete',
+    (await stored()).castProxyUser === 'admin' && (await sub('Proxy user')).startsWith('admin.')
+    && (await sub('Send TMDB requests')).startsWith('AIOStreams proxy. TMDB sees the proxy'), await sub('Send TMDB requests'));
+  await pressUntil('ArrowUp', 'proxy');
+  await choose('Directly');
+  await check('back to direct: the proxy rows leave and what was typed is kept',
+    (await stored()).castProxy === 'off' && (await stored()).castProxyUrl === 'mf.example'
+    && (await has('proxy-url')) + (await has('proxy-user')) + (await has('proxy-password')) === 0 && (await focusedCast()) === 'proxy');
+
   // ---- persistence across a reload ----
   await saveJsCoverage(); // the counts of a document go away with it
   await page.reload();
@@ -151,7 +199,7 @@ flow('Settings → Cast & more', async ({ check, cleanup }) => {
   await press('Enter');
   await press('Enter');
   await check('On again brings the rows back with their values',
-    (await page.locator('.screen:not(.hidden) .setting-item').count()) === 10 && (await sub('Preview duration')) === '3 seconds');
+    (await page.locator('.screen:not(.hidden) .setting-item').count()) === 11 && (await sub('Preview duration')) === '3 seconds');
 
   await check('no page errors', pageErrors.length === 0, pageErrors.join('; '));
   await saveJsCoverage();

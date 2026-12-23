@@ -2,6 +2,8 @@
 // resource) says into the small, validated shapes the player draws. No DOM, no
 // network, no storage: garbage in gives empty lists, never an exception.
 
+import { castProxy } from './castproxy.js';
+
 const MAX_PEOPLE = 60;
 const MAX_CREW = 40;
 const MAX_TRIVIA = 40;
@@ -235,6 +237,7 @@ export function castOptions(settings, type) {
     side: s.castSide === 'right' ? 'right' : 'left',
     tabs: ['cast', s.castTrivia !== false && 'trivia', s.castMusic !== false && 'music', s.castCrew !== false && 'crew'].filter(Boolean),
     tmdbKey: clean(s.castTmdbKey, 200) ?? '',
+    proxy: castProxy(s),
   };
 }
 
