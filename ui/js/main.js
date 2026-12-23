@@ -21,10 +21,11 @@ import * as addons from './screens/addons.js';
 import * as settings from './screens/settings.js';
 import * as homeassistant from './screens/homeassistant.js';
 import * as castmore from './screens/castmore.js';
+import * as skip from './screens/skip.js';
 
 const MOTION_DELAY_MS = 4000;
 
-const SCREENS = { home, discover, search, detail, library, foryou, addons, settings, homeassistant, castmore };
+const SCREENS = { home, discover, search, detail, library, foryou, addons, settings, homeassistant, castmore, skip };
 const container = document.getElementById('screens');
 const sidebar = document.getElementById('sidebar');
 
