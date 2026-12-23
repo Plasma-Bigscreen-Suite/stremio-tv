@@ -67,9 +67,18 @@
         return (cb) => { set.add(cb); return () => set.delete(cb); };
       };
 
+      // One update run at a time: everyone who asked gets its answer.
+      const updateWaiters = [];
+      native.updateDone.connect((result) => updateWaiters.splice(0).forEach((done) => done(result)));
+
       window.shell = {
         isNative: true,
         testMode: native.testMode,
+        version: native.version,
+        update: (force) => new Promise((resolve) => {
+          updateWaiters.push(resolve);
+          native.startUpdate(!!force);
+        }),
         // { headers } is optional: a sign-in for an API that does not answer cross-origin requests.
         proxyFetch: (url, { headers } = {}) => new Promise((resolve) => {
           const id = ++fetchSeq;

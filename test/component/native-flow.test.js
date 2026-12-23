@@ -229,6 +229,7 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
   await page.waitForTimeout(STREAM_DELAY_MS + 500);
   await check('Cancel closes the search for good', (await modalCount()) === 0);
 
+  await updateChecks();
   await homeAssistantChecks();
   await passthroughPauseChecks();
 
@@ -438,6 +439,76 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
     await page.waitForTimeout(200);
     await check('HA: commands with no player open are ignored', !(await playerOpen()));
   }
+  // ---- Settings → Update Stremio TV: asks the box's updater to run now ----
+  async function updateChecks() {
+    await page.evaluate(() => window.stremioTV.router.push('settings'));
+    const sel = '.screen:not(.hidden) [data-setting="update"]';
+    await page.waitForSelector(sel, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const sub = () => page.evaluate((q) => document.querySelector(q + ' .li-sub')?.textContent || '', sel);
+    const toasts = () => page.evaluate(() => [...document.querySelectorAll('#toast-root .toast')].map((t) => t.textContent));
+    const runs = () => page.evaluate(() => window.__fakeUpdate.runs.splice(0));
+    // Queue the updater's answers, clear old toasts, and press OK on the row.
+    const start = async (...answers) => {
+      await page.evaluate((a) => {
+        window.__fakeUpdate.answers.push(...a);
+        document.getElementById('toast-root').innerHTML = '';
+      }, answers);
+      await page.evaluate((q) => document.querySelector(q).focus(), sel);
+      await press('Enter', 100);
+    };
+    const modalText = () => page.evaluate(() => document.getElementById('modal-root').textContent);
+    const choose = async (label) => {
+      await page.evaluate((l) => [...document.querySelectorAll('#modal-root .list-item')].find((x) => x.textContent.includes(l)).focus(), label);
+      await press('Enter', 100);
+    };
+    const idle = await sub();
+    await check('Settings offers Update Stremio TV with the installed version',
+      idle.startsWith('Version 1.2.3. Checks for a new release'), idle);
+
+    await start();
+    await check('update: the row says it is checking', (await sub()) === 'Checking for a new release…', await sub());
+    await press('Enter', 100);
+    await page.waitForTimeout(500);
+    await check('update: OK again while it runs starts nothing new', JSON.stringify(await runs()) === '[false]');
+    await check('update: a box without the updater says how to set it up',
+      (await toasts()).some((t) => t.includes('Updates are not set up on this box')), (await toasts()).join(' | '));
+    await check('update: the row is back to its description', (await sub()) === idle, await sub());
+
+    await start({ state: 'installed', detail: '2.0.0' });
+    await page.waitForTimeout(500);
+    await check('update: a new release is installed and announced',
+      (await toasts()).some((t) => t.startsWith('Stremio TV 2.0.0 is installed.')), (await toasts()).join(' | '));
+    await check('update: that was an ordinary run, not a forced one', JSON.stringify(await runs()) === '[false]');
+
+    await start({ state: 'current', detail: '1.2.3' });
+    await page.waitForTimeout(500);
+    await check('update: already the newest asks whether to install it again',
+      (await modalText()).includes('Stremio TV 1.2.3 is already the newest release.'), await modalText());
+    await choose('Close');
+    await page.waitForTimeout(400);
+    await check('update: Close leaves it there', JSON.stringify(await runs()) === '[false]' && (await toasts()).length === 0,
+      (await toasts()).join(' | '));
+
+    await start({ state: 'current', detail: '1.2.3' }, { state: 'installed', detail: '1.2.3' });
+    await page.waitForTimeout(500);
+    await choose('Install it again');
+    await check('update: the row says it is installing again', (await sub()) === 'Installing the latest release again…', await sub());
+    await page.waitForTimeout(500);
+    await check('update: Install it again forces a second run', JSON.stringify(await runs()) === '[false,true]');
+    await check('update: the forced install is announced',
+      (await toasts()).some((t) => t.startsWith('Stremio TV 1.2.3 is installed.')), (await toasts()).join(' | '));
+
+    await start({ state: 'failed', detail: 'Missing or incorrect checksum for stremio-tv-x86_64.flatpak' });
+    await page.waitForTimeout(500);
+    await check('update: a failure shows the updater\'s reason',
+      (await toasts()).some((t) => t.startsWith('Missing or incorrect checksum')), (await toasts()).join(' | '));
+    await start({ state: 'failed', detail: '' });
+    await page.waitForTimeout(500);
+    await check('update: a failure without a reason still says so', (await toasts()).includes('The update failed.'), (await toasts()).join(' | '));
+    await runs();
+  }
+
   // ---- Settings → Passthrough pause: Dolby/DTS pause signal (patched mpv) ----
   async function passthroughPauseChecks() {
     await page.evaluate(() => window.stremioTV.router.push('settings'));

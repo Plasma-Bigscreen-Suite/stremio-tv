@@ -236,6 +236,90 @@ private slots:
         qunsetenv("STREMIO_TV_TEST");
     }
 
+    // The box's updater, played by the test: it takes the request file and leaves an answer.
+    void updatesThroughTheRequestFile() {
+        QTemporaryDir cache;
+        qputenv("XDG_CACHE_HOME", cache.path().toUtf8());
+        qputenv("STREMIO_TV_UPDATE_ACK_MS", "600");
+        qputenv("STREMIO_TV_UPDATE_TIMEOUT_MS", "1200");
+        const QString request = cache.filePath(QStringLiteral("stremio-tv-update.request"));
+        const QString status = cache.filePath(QStringLiteral("stremio-tv-update.status"));
+        const auto write = [](const QString &path, const QByteArray &text) {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(text) == text.size();
+        };
+        const auto read = [](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("unreadable");
+        };
+        ShellBridge bridge;
+        QCOMPARE(bridge.version(), QStringLiteral(STREMIO_TV_VERSION));
+        QSignalSpy done(&bridge, &ShellBridge::updateDone);
+        const auto answer = [&] { return done.takeFirst().at(0).toMap(); };
+
+        // A new release: an old answer is cleared, the request says "check", and asking again
+        // while it runs starts nothing new.
+        QVERIFY(write(status, "installed 0.0.1\n"));
+        bridge.startUpdate(false);
+        QCOMPARE(read(request), QByteArray("check\n"));
+        QVERIFY(!QFileInfo::exists(status));
+        bridge.startUpdate(true);
+        QCOMPARE(read(request), QByteArray("check\n"));
+        QVERIFY(QFile::remove(request));
+        QTest::qWait(400);
+        QCOMPARE(done.count(), 0);
+        QVERIFY(write(status, "installed 2.0.0\n"));
+        QVERIFY(done.wait(3000));
+        QCOMPARE(done.count(), 1);
+        QCOMPARE(answer(), (QVariantMap{{"state", "installed"}, {"detail", "2.0.0"}}));
+
+        // Forced, and already the newest.
+        bridge.startUpdate(true);
+        QCOMPARE(read(request), QByteArray("force\n"));
+        QVERIFY(QFile::remove(request));
+        QVERIFY(write(status, "current 2.0.0\n"));
+        QVERIFY(done.wait(3000));
+        QCOMPARE(answer(), (QVariantMap{{"state", "current"}, {"detail", "2.0.0"}}));
+
+        // The updater's own failure, with its reason.
+        bridge.startUpdate(false);
+        QVERIFY(QFile::remove(request));
+        QVERIFY(write(status, "failed Missing or incorrect checksum\n"));
+        QVERIFY(done.wait(3000));
+        QCOMPARE(answer(), (QVariantMap{{"state", "failed"}, {"detail", "Missing or incorrect checksum"}}));
+
+        // An answer that is none of the three counts as a failure.
+        bridge.startUpdate(false);
+        QVERIFY(QFile::remove(request));
+        QVERIFY(write(status, "whatever\n"));
+        QVERIFY(done.wait(3000));
+        QCOMPARE(answer(), (QVariantMap{{"state", "failed"}, {"detail", QString()}}));
+        QVERIFY(QFile::remove(status));
+
+        // Nobody takes the request: no updater on this box. The request is withdrawn.
+        bridge.startUpdate(false);
+        QVERIFY(done.wait(3000));
+        QCOMPARE(answer(), (QVariantMap{{"state", "unavailable"}, {"detail", QString()}}));
+        QVERIFY(!QFileInfo::exists(request));
+
+        // Taken, but never answered.
+        bridge.startUpdate(false);
+        QVERIFY(QFile::remove(request));
+        QVERIFY(done.wait(4000));
+        QCOMPARE(answer(), (QVariantMap{{"state", "failed"}, {"detail", "The updater did not report back."}}));
+
+        // A cache folder that cannot be written to.
+        QVERIFY(write(cache.filePath(QStringLiteral("file")), "x"));
+        qputenv("XDG_CACHE_HOME", cache.filePath(QStringLiteral("file/under")).toUtf8());
+        bridge.startUpdate(false);
+        QCOMPARE(done.count(), 1);
+        QCOMPARE(answer(), (QVariantMap{{"state", "failed"}, {"detail", "Could not write the update request."}}));
+
+        qunsetenv("XDG_CACHE_HOME");
+        qunsetenv("STREMIO_TV_UPDATE_ACK_MS");
+        qunsetenv("STREMIO_TV_UPDATE_TIMEOUT_MS");
+    }
+
     void settingsFromTheEnvironment() {
         ShellBridge bridge;
         QCOMPARE(bridge.windowed(), false);
