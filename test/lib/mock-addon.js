@@ -284,6 +284,18 @@ function findMeta(id) {
     || CAST_METAS.find((m) => m.id === id) || null;
 }
 
+// A stand-in for a MediaFlow proxy in front of TMDB: GET /proxy/stream?d={TMDB URL}&api_password=...
+// answers what TMDB would for one made-up film, and a picture for any TMDB image.
+const PROXY_PASSWORD = 'mock-proxy-pw';
+const PROXY_FILM = { type: 'movie', id: 'tt0000603', name: 'A Proxied Film' };
+const PROXY_CREDITS = {
+  cast: [
+    { id: 1, name: 'Ada Quill', character: 'Captain Rho', profile_path: '/ada.jpg', order: 0 },
+    { id: 2, name: 'Bram Okafor', character: 'Dr. Lund', profile_path: '/bram.jpg', order: 1 },
+  ],
+  crew: [],
+};
+
 // Options:
 //   streamDelayMs  how long the stream route takes
 //   metaDelayMs    how long the meta route takes for the cast fixtures (mock:cast-*)
@@ -292,15 +304,35 @@ function findMeta(id) {
 //   castRuntime    the edition runtime, in seconds, of the fixtures whose music matches the file
 //                  (1800 is what the fake mpv reports; sample.webm lasts 30 s)
 // The castinfo requests are logged: server.castRequests, or GET /__requests ({requests: [...]})
-// and GET /__requests/reset.
+// and GET /__requests/reset. What the stand-in proxy was asked for: server.proxyRequests, or
+// `proxied` in the same answer.
 function createServer({ streamDelayMs = 0, metaDelayMs = 0, castDelayMs = 0, castMode = 'ok', castRuntime = 1800 } = {}) {
   const castRequests = [];
+  const proxyRequests = [];
   const server = http.createServer(async (req, res) => {
     const p = decodeURIComponent(new URL(req.url, BASE).pathname);
     if (p === '/manifest.json') return json(res, MANIFEST);
-    if (p === '/__requests') return json(res, { requests: castRequests });
-    if (p === '/__requests/reset') { castRequests.length = 0; return json(res, { requests: castRequests }); }
+    if (p === '/__requests') return json(res, { requests: castRequests, proxied: proxyRequests });
+    if (p === '/__requests/reset') { castRequests.length = 0; proxyRequests.length = 0; return json(res, { requests: castRequests, proxied: proxyRequests }); }
     let a;
+    if (p === '/proxy/stream') {
+      const q = new URL(req.url, BASE).searchParams;
+      let target = null;
+      try { target = new URL(q.get('d')); } catch { /* answered below */ }
+      if (q.get('api_password') !== PROXY_PASSWORD || !target) {
+        res.writeHead(403, { 'Access-Control-Allow-Origin': '*' });
+        return res.end('{"detail":"Could not validate credentials"}');
+      }
+      proxyRequests.push(target.href);
+      if (target.host === 'image.tmdb.org') {
+        res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Access-Control-Allow-Origin': '*' });
+        return res.end(artSvg('portrait', '1', 20));
+      }
+      if (target.host === 'api.themoviedb.org' && target.pathname.startsWith('/3/find/')) return json(res, { movie_results: [{ id: 603 }], tv_results: [] });
+      if (target.host === 'api.themoviedb.org' && target.pathname === '/3/movie/603/credits') return json(res, PROXY_CREDITS);
+      res.writeHead(404, { 'Access-Control-Allow-Origin': '*' });
+      return res.end('{}');
+    }
     if ((a = p.match(IMAGE_FIXTURE))) {
       const hue = Number(new URL(req.url, BASE).searchParams.get('h')) || Number(a[2]) * 40;
       res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Access-Control-Allow-Origin': '*' });
@@ -386,6 +418,7 @@ function createServer({ streamDelayMs = 0, metaDelayMs = 0, castDelayMs = 0, cas
     res.end('not found');
   });
   server.castRequests = castRequests;
+  server.proxyRequests = proxyRequests;
   return server;
 }
 
@@ -396,7 +429,7 @@ const CAST = {
   longName: LONG_NAME, rows: CAST_ROWS, crew: CAST_CREW, trivia: CAST_TRIVIA, tracks: CAST_TRACKS,
 };
 
-module.exports = { createServer, MANIFEST, PORT, BASE, CAST };
+module.exports = { createServer, MANIFEST, PORT, BASE, CAST, PROXY_PASSWORD, PROXY_FILM };
 
 if (require.main === module) {
   createServer().listen(PORT, () => console.log(`mock addon on ${BASE}/manifest.json`));

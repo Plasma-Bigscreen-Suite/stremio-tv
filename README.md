@@ -35,7 +35,8 @@ remote: arrow keys, OK, and Back are all you need.
     trivia, music and crew while the video keeps playing. It works from the names your add-ons
     already send; photos, roles, biographies and other credits need an optional TMDB key or an
     add-on that serves them (see [docs/cast-and-more.md](docs/cast-and-more.md)). Settings →
-    Cast & more turns it off or changes when it shows
+    Cast & more turns it off, changes when it shows, and can send the TMDB requests through
+    your own MediaFlow or AIOStreams proxy
   - **Skip intro / recap / credits** → while one of them plays, a Skip button appears bottom
     right: **OK** skips for the first 8 seconds, after that OK is play/pause again and the
     button waits in the control row (**Back** puts it away). On the credits of an episode that

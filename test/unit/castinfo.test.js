@@ -198,7 +198,7 @@ test('merging: an empty base takes the extra; episode cast leads a series base',
 test('options come from the settings', async () => {
   const { castOptions } = await load();
   const on = { castEnabled: true, castAuto: 'both', castSeconds: 5, castSide: 'left', castMovies: true, castSeries: true, castTrivia: true, castMusic: true, castCrew: true, castTmdbKey: '' };
-  assert.deepEqual(castOptions(on, 'movie'), { onStart: true, onPause: true, ms: 5000, side: 'left', tabs: ['cast', 'trivia', 'music', 'crew'], tmdbKey: '' });
+  assert.deepEqual(castOptions(on, 'movie'), { onStart: true, onPause: true, ms: 5000, side: 'left', tabs: ['cast', 'trivia', 'music', 'crew'], tmdbKey: '', proxy: null });
   assert.equal(castOptions({ ...on, castEnabled: false }, 'movie'), null);
   assert.equal(castOptions({ ...on, castMovies: false }, 'movie'), null);
   assert.equal(castOptions({ ...on, castSeries: false }, 'series'), null);
@@ -218,6 +218,8 @@ test('options come from the settings', async () => {
   assert.deepEqual(castOptions({ ...on, castTrivia: false, castCrew: false }, 'movie').tabs, ['cast', 'music']);
   assert.deepEqual(castOptions({ ...on, castMusic: false }, 'movie').tabs, ['cast', 'trivia', 'crew']);
   assert.equal(castOptions({ ...on, castTmdbKey: '  k  ' }, 'movie').tmdbKey, 'k');
+  assert.deepEqual(castOptions({ ...on, castProxy: 'mediaflow', castProxyUrl: 'mf.example', castProxyPassword: 'p' }, 'movie').proxy,
+    { kind: 'mediaflow', ready: true, base: 'https://mf.example', user: '', password: 'p' });
   assert.deepEqual(castOptions({}, 'movie').tabs, ['cast', 'trivia', 'music', 'crew'], 'missing settings mean defaults');
   assert.ok(castOptions(null, 'series'));
 });
