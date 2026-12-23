@@ -24,6 +24,7 @@ const QHash<QString, int> kCommands = {
 };
 const QSet<QString> kSettable = {
     "pause", "speed", "aid", "sid", "sub-scale", "mute", "volume",
+    "sub-margin-y", "sub-align-x", "sub-margin-x",
     "audio-device", "audio-spdif", "audio-spdif-pause-bursts",
 };
 

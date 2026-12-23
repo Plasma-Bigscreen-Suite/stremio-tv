@@ -151,6 +151,51 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
   const resumed = await page.evaluate(() => window.__fakeMpv.log.filter((l) => l[1] === 'seek').at(-1));
   await check('from where you were', !!resumed && Math.abs(Number(resumed[2]) - switchAt) < 2, JSON.stringify(resumed));
 
+  // ---- a stream that is slow at its source: the connection has done better ----
+  // The addon now lists a second copy of the stream; the one playing is the first.
+  const isStreams = (u) => u.pathname.startsWith('/stream/');
+  await page.route(isStreams, (route) => route.fulfill({
+    contentType: 'application/json',
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    body: JSON.stringify({ streams: [
+      { name: 'Mock HD', title: 'Sample stream 720p', url: `${mockAddon.BASE}/sample.webm` },
+      { name: 'Mock Mirror', title: 'The same file from elsewhere', url: `${mockAddon.BASE}/sample.webm?mirror` },
+    ] }),
+  }));
+  await page.evaluate(() => {
+    localStorage.setItem('stv.connection', JSON.stringify({ bps: 100e6, at: Date.now() }));
+    window.__fakeMpv.state.slow = true;
+  });
+  await page.waitForFunction(() => document.getElementById('modal-root').textContent.includes('This stream is slow'), null, { timeout: 20000 })
+    .catch(() => {});
+  const slowOffer = await modalText();
+  await check('a stream slower than the connection is called slow, not too big',
+    slowOffer.includes('This stream is slow') && !slowOffer.includes('too big'), slowOffer.slice(0, 120));
+  await check('it names the source, with the numbers',
+    /arrives at 20\.0 Mbps and needs 40\.6 Mbps\. Your connection has reached 100\.0 Mbps, so it is the stream's source that is slow/.test(slowOffer), slowOffer.slice(0, 300));
+  await page.evaluate(() => { window.__fakeMpv.state.slow = false; });
+  await check('"Pick another stream" is focused', await page.evaluate(() => document.activeElement.textContent.includes('Pick another stream')));
+  await shot('n3d-slow-stream');
+  await press('Enter', 300);
+  await check('it closes the player too', !(await playerOpen()));
+  await page.waitForFunction(() => document.querySelectorAll('#modal-root .list-item').length > 0, null, { timeout: 10000 });
+  const slowList = await page.evaluate(() => ({
+    hint: document.querySelector('#modal-root .modal-hint')?.textContent || '',
+    items: [...document.querySelectorAll('#modal-root .list-item')].map((i) => i.textContent),
+    focused: document.activeElement.textContent,
+  }));
+  await check('the stream list says the source was slow', slowList.hint.includes('slow at its source, not because of your connection'), slowList.hint);
+  await check('the slow stream is marked, the other is not',
+    slowList.items.length === 2 && slowList.items[0].includes('This one was slow just now') && !slowList.items[1].includes('slow'), JSON.stringify(slowList.items));
+  await check('the list opens on the other stream', slowList.focused.includes('Mock Mirror'), slowList.focused);
+  await shot('n3e-another-stream');
+  await press('Enter', 200);
+  await page.waitForTimeout(800);
+  const mirror = await page.evaluate(() => window.__fakeMpv.log.filter((l) => l[1] === 'loadfile').at(-1));
+  await check('the other stream plays', (await playerOpen()) && String(mirror?.[2]).endsWith('?mirror'), JSON.stringify(mirror));
+  await page.unroute(isStreams);
+  await page.evaluate(() => localStorage.removeItem('stv.connection'));
+
   // ---- Back during the search cancels it cleanly ----
   await press('Escape', 400);
   await check('one Back press exits the player', !(await playerOpen()));

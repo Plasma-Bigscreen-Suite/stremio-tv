@@ -29,7 +29,13 @@ remote: arrow keys, OK, and Back are all you need.
 - **YouTube-TV-style player**:
   - **OK** → play/pause
   - **Left/Right** → seek −10s/+10s; repeated presses accelerate to 30s/60s/120s steps
-  - **Up/Down** → show the control row (Pause · Subtitles · Audio · Speed · Stats · Next episode)
+  - **Up/Down** → show the control row (Pause · Subtitles · Audio · Speed · Cast & more · Stats · Next episode)
+  - **Cast & more** → for movies and episodes, the billed cast shows for a few seconds when a
+    title starts and while you pause it, and the button opens a panel on the left with the cast,
+    trivia, music and crew while the video keeps playing. It works from the names your add-ons
+    already send; photos, roles, biographies and other credits need an optional TMDB key or an
+    add-on that serves them (see [docs/cast-and-more.md](docs/cast-and-more.md)). Settings →
+    Cast & more turns it off or changes when it shows
   - **Stats** (or the remote's **Info** key) → *Stats for nerds*, a see-through panel over the
     video: resolution, codec, GPU or CPU decoding, dropped frames, connection speed against the
     stream's bitrate, buffer health, stalls, CPU/GPU load, whether it can play through without

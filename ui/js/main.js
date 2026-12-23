@@ -21,10 +21,11 @@ import * as addons from './screens/addons.js';
 import * as settings from './screens/settings.js';
 import * as homeassistant from './screens/homeassistant.js';
 import * as homeCatalogs from './screens/home-catalogs.js';
+import * as castmore from './screens/castmore.js';
 
 const MOTION_DELAY_MS = 4000;
 
-const SCREENS = { home, discover, search, detail, library, foryou, addons, settings, homeassistant, 'home-catalogs': homeCatalogs };
+const SCREENS = { home, discover, search, detail, library, foryou, addons, settings, homeassistant, castmore, 'home-catalogs': homeCatalogs };
 const container = document.getElementById('screens');
 const sidebar = document.getElementById('sidebar');
 
@@ -92,7 +93,9 @@ const router = {
       fresh.classList.toggle('hidden', !current);
       top.el.replaceWith(fresh);
       top.el = fresh;
-      if (current) Nav.focusFirst(fresh);
+      // Not from under a dialog: a stream list opened meanwhile keeps focus
+      // (it comes back to this screen when the dialog closes).
+      if (current && Nav.scopeDepth() === 0) Nav.focusFirst(fresh);
     } catch (e) {
       console.error(e);
     }

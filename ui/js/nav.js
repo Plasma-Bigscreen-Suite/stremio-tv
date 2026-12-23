@@ -6,7 +6,7 @@
 // rows and columns like columns).
 //
 // Scopes: pushScope(el) traps navigation inside el (used by modals and the
-// player overlay); popScope() releases it.
+// player overlay); removeScope(el) releases it.
 //
 // Key handlers: pushKeyHandler(fn) lets a screen intercept keys before the
 // engine (the player uses this). Return true from fn to consume the event.
@@ -79,13 +79,21 @@ function move(dir) {
   const stop = cur.closest('[data-nav-stop]');
   const inside = stop && stop.dataset.navStop.split(/\s+/).includes(dir) ? stop : null;
   const from = rectOf(cur);
-  let best = null;
-  let bestScore = Infinity;
-  for (const el of all) {
-    if (el === cur || (inside && !inside.contains(el))) continue;
-    const s = score(from, rectOf(el), dir);
-    if (s < bestScore) { bestScore = s; best = el; }
-  }
+  const nearest = (within) => {
+    let best = null;
+    let bestScore = Infinity;
+    for (const el of all) {
+      if (el === cur || (within && !within.contains(el))) continue;
+      const s = score(from, rectOf(el), dir);
+      if (s < bestScore) { bestScore = s; best = el; }
+    }
+    return best;
+  };
+  // A row of cards is walked to its end before Left or Right leaves it. Its
+  // earlier cards are scrolled under the nav rail, where the rail's own
+  // items can be nearer than the next card along.
+  const row = dir === 'left' || dir === 'right' ? cur.closest('.meta-row') : null;
+  const best = (row && nearest(row)) || nearest(inside);
   if (best) {
     focus(entryPoint(best, cur) || best);
     return true;
@@ -285,12 +293,9 @@ export const Nav = {
     scopes.push(el);
     this.focusFirst(el);
   },
-  popScope() {
-    scopes.pop();
-  },
-  // Remove a specific scope wherever it is in the stack. Dialogs can close
-  // out of order (a slow request finishing under a newer dialog); popping
-  // the top would release the wrong one.
+  // Remove a specific scope wherever it is in the stack. Layers can close
+  // out of order (a slow request finishing under a newer dialog, the player
+  // ending under one of its menus); releasing the top would be the wrong one.
   removeScope(el) {
     const i = scopes.lastIndexOf(el);
     if (i >= 0) scopes.splice(i, 1);

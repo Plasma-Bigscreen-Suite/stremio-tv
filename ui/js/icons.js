@@ -35,6 +35,10 @@ const PATHS = {
   check: `<path ${STROKE} d="m5 12.5 4.5 4.5L19 7.5"/>`,
   calendar: `<g ${STROKE}><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></g>`,
   star: '<path fill="currentColor" d="m12 3.2 2.6 5.5 6 .7-4.45 4.1 1.2 5.9L12 16.4l-5.35 3 1.2-5.9L3.4 9.4l6-.7z"/>',
+  people: `<g ${STROKE}><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17.5" cy="9" r="2.8"/><path d="M18 14.2a5.2 5.2 0 0 1 3.5 5.3"/></g>`,
+  back: `<path ${STROKE} d="M9.5 4.5 4.5 9.5l5 5M4.5 9.5H14a5.5 5.5 0 0 1 0 11h-3"/>`,
+  music: `<g ${STROKE}><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></g>`,
+  bars: '<g fill="currentColor"><rect x="2.5" y="7" width="3" height="10" rx="1.5"/><rect x="7.5" y="2" width="3" height="20" rx="1.5"/><rect x="12.5" y="5" width="3" height="14" rx="1.5"/><rect x="17.5" y="8" width="3" height="8" rx="1.5"/></g>',
   backspace: `<g ${STROKE}><path d="M8.5 5H20a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H8.5L3 12z"/><path d="m11.5 9.5 5 5M16.5 9.5l-5 5"/></g>`,
 };
 

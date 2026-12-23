@@ -15,7 +15,8 @@ const FETCH_TIMEOUT = 15000;
 // Aggregators like AIOStreams query many upstream addons before answering.
 const STREAM_FETCH_TIMEOUT = 45000;
 
-async function getJSON(url, { signal, timeout = FETCH_TIMEOUT } = {}) {
+// `headers` is optional (the cast provider sends a bearer token to TMDB).
+export async function getJSON(url, { signal, timeout = FETCH_TIMEOUT, headers } = {}) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeout);
   const onAbort = () => ctrl.abort();
@@ -24,7 +25,7 @@ async function getJSON(url, { signal, timeout = FETCH_TIMEOUT } = {}) {
     else signal.addEventListener('abort', onAbort, { once: true });
   }
   try {
-    const res = await fetch(url, { signal: ctrl.signal });
+    const res = await fetch(url, headers ? { signal: ctrl.signal, headers } : { signal: ctrl.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
     return await res.json();
   } finally {
@@ -206,6 +207,13 @@ export async function getMeta(type, id) {
   }
   if (lastErr) throw lastErr;
   return null;
+}
+
+// Any other addon resource (e.g. `castinfo`): one request with its own timeout
+// that `signal` can cancel.
+export function getResource(addon, resource, type, id, { signal, timeout } = {}) {
+  const path = [resource, type, id].map(encodeURIComponent).join('/');
+  return getJSON(`${addonBaseUrl(addon)}/${path}.json`, { signal, timeout });
 }
 
 // ---- streams ------------------------------------------------------------

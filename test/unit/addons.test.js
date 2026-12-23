@@ -210,3 +210,19 @@ test('subtitles are gathered from every subtitle addon and name their source', a
   await getSubtitles('movie', 'tt1', { videoHash: 'abc def', videoSize: 0, filename: 'a.mkv' });
   assert.equal(calls[0].url, 'https://subs.example/subtitles/movie/tt1/videoHash=abc%20def&filename=a.mkv.json');
 });
+
+test('another addon resource is fetched by name with its own timeout, and headers pass through', async () => {
+  const { getResource, getJSON } = await load();
+  const calls = installFetch(() => ({ castinfo: { id: 'x' } }));
+  const a = addon('res', {});
+  assert.deepEqual(await getResource(a, 'castinfo', 'series', 'tt1:1:2', { timeout: 1000 }), { castinfo: { id: 'x' } });
+  assert.equal(calls[0].url, 'https://res.example/castinfo/series/tt1%3A1%3A2.json');
+  assert.equal(calls[0].init.headers, undefined);
+  await getResource(a, 'castinfo', 'movie', 'tt1');
+  assert.equal(calls[1].url, 'https://res.example/castinfo/movie/tt1.json');
+  await getJSON('https://x.example/a', { headers: { Authorization: 'Bearer t' } });
+  assert.deepEqual(calls[2].init.headers, { Authorization: 'Bearer t' });
+  const ctrl = new AbortController();
+  ctrl.abort();
+  await assert.rejects(getResource(a, 'castinfo', 'movie', 'tt1', { signal: ctrl.signal }));
+});
