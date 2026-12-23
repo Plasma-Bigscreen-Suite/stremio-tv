@@ -11,6 +11,9 @@
 // cast shows for a few seconds when a title starts and while it is paused by
 // hand, and a button in the control row opens a panel on the left with the
 // cast, trivia, music and crew. Playback carries on underneath all of it.
+//
+// Skip (when it is on in Settings): while an intro, a recap or the end credits
+// play, a Skip button shows; OK skips while it is new, see skipbutton.js.
 
 import { Nav } from './nav.js';
 import { Storage } from './storage.js';
@@ -28,6 +31,7 @@ import { cachedMeta } from './art.js';
 import { castOptions, castFromMeta, mergeCast } from './castinfo.js';
 import { loadCastExtras, loadProfile, hasProfile } from './castprovider.js';
 import { createCastPreview, createCastPanel } from './castpanel.js';
+import { createSkip } from './skipbutton.js';
 
 const SEEK_COMMIT_MS = 650;
 const AUTOHIDE_MS = 5000;
@@ -122,6 +126,13 @@ export function openPlayer(ctx) {
   }
   const playBtn = button('pause', 'Pause', () => togglePlay(), { 'data-nav-default': '' });
   s.playBtn = playBtn;
+  const goNext = ctx.nextVideo && ctx.onNext ? () => {
+    const next = ctx.nextVideo;
+    closePlayer();
+    ctx.onNext(next);
+  } : null;
+  // Hidden unless an intro, a recap or the credits are playing.
+  const skipBtn = button('forward', 'Skip', () => s.skip?.activate(), { class: 'focusable player-btn hidden', 'data-skip': '' });
   button('subtitles', 'Subtitles', () => subtitleMenu());
   button('audio', 'Audio', () => audioMenu());
   button('speed', 'Speed', () => speedMenu());
@@ -129,11 +140,14 @@ export function openPlayer(ctx) {
   // feature is off.
   const castBtn = button('people', 'Cast & more', () => s.cast.openPanel(), { class: 'focusable player-btn hidden' });
   button('info', 'Stats', () => toggleStats());
-  if (ctx.nextVideo && ctx.onNext) {
-    button('next', 'Next episode', () => {
-      const next = ctx.nextVideo;
-      closePlayer();
-      ctx.onNext(next);
+  if (goNext) button('next', 'Next episode', goNext);
+
+  // ---- Skip intro / recap / credits ----
+  const skipSettings = Storage.getSettings();
+  if (skipSettings.skipEnabled && ctx.meta) {
+    s.skip = createSkip({
+      root, video, ctx, settings: skipSettings, rowButton: skipBtn, focusFallback: playBtn, onNext: goNext,
+      leanBack: () => s.mode !== 'controls' && !s.cast?.panelOpen && !hasOpenModal(),
     });
   }
 
@@ -156,21 +170,17 @@ export function openPlayer(ctx) {
     applySubtitleSize();
     updateBar();
     s.cast?.loadExtras();
+    s.skip?.load();
   });
   video.addEventListener('canplay', () => root.classList.remove('loading'));
   video.addEventListener('waiting', () => root.classList.add('loading'));
   video.addEventListener('playing', () => { root.classList.remove('loading'); refreshPlayButton(); s.cast?.onPlaying(); });
   video.addEventListener('pause', () => { refreshPlayButton(); s.cast?.tick(); });
-  video.addEventListener('timeupdate', () => { if (s.pendingSeek === null) updateBar(); s.cast?.tick(); });
+  video.addEventListener('timeupdate', () => { if (s.pendingSeek === null) updateBar(); s.cast?.tick(); s.skip?.tick(); });
   video.addEventListener('ended', () => {
     saveProgress();
-    if (ctx.nextVideo && ctx.onNext) {
-      const next = ctx.nextVideo;
-      closePlayer();
-      ctx.onNext(next);
-    } else {
-      closePlayer();
-    }
+    if (goNext) goNext();
+    else closePlayer();
   });
   video.addEventListener('error', () => fail('This stream could not be played'));
 
@@ -232,6 +242,7 @@ export function openPlayer(ctx) {
       Nav.focus(playBtn);
     }
     s.cast?.placeCaptions();
+    s.skip?.tick();
     bumpAutohide();
   }
   s.setMode = setMode;
@@ -792,6 +803,9 @@ function makeKeyHandler(s) {
       if (k === 'ArrowLeft') { s.scrub(-1); return true; }
       if (k === 'ArrowRight') { s.scrub(1); return true; }
       if (k === 'ArrowUp' || k === 'ArrowDown') { s.setMode('controls'); return true; }
+      // A Skip button that just appeared takes OK, and Back puts it away.
+      if (s.skip?.holdsOk && Nav.isEnterKey(k)) { s.skip.activate(); return true; }
+      if (s.skip?.holdsOk && Nav.isBackKey(k)) { s.skip.dismiss(); return true; }
       if (Nav.isEnterKey(k)) { s.togglePlay(); return true; }
       if (Nav.isBackKey(k)) {
         if (s.mode === 'seek') { s.setMode('hidden'); return true; }
@@ -830,6 +844,7 @@ export function closePlayer() {
   clearTimeout(s.autohideTimer);
   clearTimeout(s.seekCommitTimer);
   s.cast?.destroy();
+  s.skip?.destroy();
   Nav.popKeyHandler(s.keyHandler);
   // By name: a dialog left open above the player would be the top scope.
   if (s.scoped) Nav.removeScope(s.root);
