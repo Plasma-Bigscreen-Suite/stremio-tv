@@ -139,6 +139,10 @@ export const DEFAULT_SETTINGS = {
   castMusic: true,
   castCrew: true,
   castTmdbKey: '',         // optional TMDB API key; '' = add-on data only
+  castProxy: 'off',        // TMDB requests go: off (directly) | mediaflow | aiostreams
+  castProxyUrl: '',        // the proxy's address
+  castProxyUser: '',       // AIOStreams proxy only
+  castProxyPassword: '',
   // Skip button for intros, recaps and end credits.
   skipEnabled: true,
   skipSource: 'introdb',   // beyond the file's own chapters: introdb | chapters (nothing online)

@@ -421,6 +421,39 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     localStorage.setItem('stv.library', JSON.stringify(lib));
   }, mockAddon.CAST.metas.movie.id);
 
+  // ---- Cast & more through a proxy: the real web engine asks the stand-in proxy for the
+  // TMDB lookups and the photos, and draws a photo that came through it ----
+  await fetch(`${mockAddon.BASE}/__requests/reset`);
+  await page.evaluate(([base, password]) => window.stremioTV.Storage.setSettings({
+    castTmdbKey: '0123456789abcdef0123456789abcdef', castProxy: 'mediaflow', castProxyUrl: base, castProxyPassword: password,
+  }), [mockAddon.BASE, mockAddon.PROXY_PASSWORD]);
+  await page.evaluate(async ([meta, url]) => {
+    (await import('./js/player.js')).openPlayer({ url, meta, streamTitle: 'Sample stream' });
+  }, [mockAddon.PROXY_FILM, `${mockAddon.BASE}/sample.webm`]);
+  await check('proxy: mpv plays the title', !!await waitFor(async () => (await mpvGet('time-pos')) > 0.2, { timeout: 20000 }));
+  const proxiedPhoto = await waitFor(() => page.evaluate((base) => {
+    const imgs = [...document.querySelectorAll('#player-root .cast-preview .cp-photo img')];
+    return imgs.length === 2 && imgs.every((i) => i.src.startsWith(`${base}/proxy/stream?`)) && imgs.some((i) => i.naturalWidth > 0);
+  }, mockAddon.BASE), { timeout: 10000 });
+  await check('proxy: the cast photos come through the proxy and are drawn', !!proxiedPhoto,
+    await page.evaluate(() => [...document.querySelectorAll('#player-root .cast-preview .cp-photo img')].map((i) => i.src.slice(0, 60)).join(' | ')));
+  const proxied = (await (await fetch(`${mockAddon.BASE}/__requests`)).json()).proxied;
+  await check('proxy: the proxy was asked for the TMDB lookups and a photo',
+    proxied.some((u) => u.startsWith('https://api.themoviedb.org/3/find/tt0000603?'))
+    && proxied.includes('https://api.themoviedb.org/3/movie/603/credits?api_key=0123456789abcdef0123456789abcdef')
+    && proxied.includes('https://image.tmdb.org/t/p/w185/ada.jpg'), proxied.join(' | '));
+  await shot('13-cast-through-proxy');
+  await key('Escape');
+  await page.waitForTimeout(500);
+  if (!(await playerClass('hidden'))) { await key('Escape'); await page.waitForTimeout(500); }
+  await check('proxy: Back leaves the player', await playerClass('hidden'));
+  await page.evaluate((id) => {
+    window.stremioTV.Storage.setSettings({ castTmdbKey: '', castProxy: 'off', castProxyUrl: '', castProxyPassword: '' });
+    const lib = JSON.parse(localStorage.getItem('stv.library') || '{}');
+    delete lib[`movie:${id}`];
+    localStorage.setItem('stv.library', JSON.stringify(lib));
+  }, mockAddon.PROXY_FILM.id);
+
   // ---- A held Back closes the full-screen trailer and goes no further ----
   // DevTools answers the trailer host with a stand-in for YouTube's player that reports
   // "playing"; previews stay off meanwhile so only the Trailer button plays.
