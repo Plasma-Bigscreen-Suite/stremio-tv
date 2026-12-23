@@ -482,6 +482,7 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     // The updater, played here: take the request, answer with a new version.
     await page.evaluate(() => {
       document.getElementById('toast-root').innerHTML = '';
+      window.__focusBeforeUpdate = document.activeElement;
       document.querySelector('.screen:not(.hidden) [data-setting="update"]').focus();
     });
     await key('Enter');
@@ -497,6 +498,8 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     const said = await page.evaluate(() => [...document.querySelectorAll('#toast-root .toast')].map((t) => t.textContent).join(' | '));
     await check('the updater\'s answer reaches the screen', said.startsWith('Stremio TV 99.0.0 is installed.'), said);
     fs.rmSync(status, { force: true });
+    // Back to where the remote was, for the checks that walk down from there.
+    await page.evaluate(() => { window.__focusBeforeUpdate.focus(); delete window.__focusBeforeUpdate; });
   }
 
   // ---- Subtitle proxy fetch ----
