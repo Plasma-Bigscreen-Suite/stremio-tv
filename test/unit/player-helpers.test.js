@@ -44,6 +44,32 @@ test('audio output settings go to mpv; pause bursts are detected', async () => {
   } finally { delete globalThis.window; }
 });
 
+test('the HDR setting goes to the shell; one without HDR output is left alone', async () => {
+  const { applyHdrMode, HDR_MODES } = await import('../../ui/js/mpv-video.js');
+  assert.deepEqual(HDR_MODES.map((m) => m.value), ['auto', 'off']);
+  const told = [];
+  globalThis.window = { shell: { setHdrMode: (m) => told.push(m) } };
+  try {
+    applyHdrMode({ hdrMode: 'off' });
+    window.shell = {};
+    applyHdrMode({ hdrMode: 'auto' });
+    assert.deepEqual(told, ['off']);
+  } finally { delete globalThis.window; }
+});
+
+test('the range label says what the stream has and how it is shown', async () => {
+  const { rangeLabel } = await import('../../ui/js/mpv-video.js');
+  const surface = { depth: 10, transfer: 'pq', primaries: 'bt.2020', maxLuminance: 1000, maxCll: 900 };
+  assert.equal(rangeLabel({ range: 'HDR10', path: 'hdr-surface', surface }, 'pq'), ' HDR10 as HDR (10-bit PQ bt.2020 1000 nits, CLL 900)');
+  assert.equal(rangeLabel({ range: 'HLG', path: 'hdr-surface' }, 'hlg'), ' HLG as HDR ()');
+  assert.equal(rangeLabel({ range: 'DV P5', path: 'embedded', fallback: 'not supported' }, 'pq'), ' DV P5 as SDR (not supported)');
+  assert.equal(rangeLabel({ range: 'HDR10', path: 'embedded', fallback: '' }, 'pq'), ' HDR10 as SDR');
+  assert.equal(rangeLabel({ range: 'SDR', path: 'embedded' }, 'bt.1886'), '');
+  // A shell that does not say.
+  assert.equal(rangeLabel(undefined, 'pq'), ' HDR');
+  assert.equal(rangeLabel(undefined, undefined), '');
+});
+
 test('the audio output summary tells passthrough from decoded audio', async () => {
   const { audioOutputSummary } = await import('../../ui/js/mpv-video.js');
   assert.match(audioOutputSummary({}), /no audio device opened/);

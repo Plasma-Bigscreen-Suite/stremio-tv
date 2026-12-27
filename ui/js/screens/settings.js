@@ -3,7 +3,7 @@
 import { el, toast, pickerModal, confirmModal } from '../ui.js';
 import { Storage } from '../storage.js';
 import { oskPrompt } from '../keyboard.js';
-import { nativeMpvAvailable, PASSTHROUGH_PRESETS, pauseBurstsSupported } from '../mpv-video.js';
+import { nativeMpvAvailable, HDR_MODES, PASSTHROUGH_PRESETS, pauseBurstsSupported } from '../mpv-video.js';
 import { haAvailable, statusText } from '../homeassistant.js';
 import { icon } from '../icons.js';
 import { castSummary } from './castmore.js';
@@ -154,6 +154,25 @@ export async function render({ router }) {
         { attrs: { 'data-setting': 'passthrough-pause' } }
       );
     }
+  }
+
+  // HDR video (native shell only)
+  if (window.shell?.setHdrMode) {
+    const mode = HDR_MODES.find((m) => m.value === settings.hdrMode) || HDR_MODES[0];
+    settingItem(
+      'HDR video',
+      `${mode.label}. Automatic sends HDR10 and HLG titles as HDR when the desktop runs in HDR; ` +
+        'otherwise, and with Off, they are converted to SDR.',
+      async () => {
+        const chosen = await pickerModal('HDR video', HDR_MODES, { selectedValue: mode.value });
+        if (chosen !== null) {
+          Storage.setSettings({ hdrMode: chosen });
+          toast('Applies from the next video you play');
+          router.refresh();
+        }
+      },
+      { attrs: { 'data-setting': 'hdr' } }
+    );
   }
 
   // Home Assistant (native shell only)

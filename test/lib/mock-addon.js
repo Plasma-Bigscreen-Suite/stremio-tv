@@ -407,7 +407,9 @@ function createServer({ streamDelayMs = 0, metaDelayMs = 0, castDelayMs = 0, cas
       return res.end(SRT);
     }
     // sample-chapters.webm: 30 s with the chapters Intro (0-10 s), Part 1 and Credits (22-30 s).
-    if (p === '/sample.webm' || p === '/sample-chapters.webm') {
+    // sample-hdr10.mkv: 12 s of colour bars in HEVC, BT.2020 PQ with HDR10 metadata.
+    const videoType = { '/sample.webm': 'video/webm', '/sample-chapters.webm': 'video/webm', '/sample-hdr10.mkv': 'video/x-matroska' }[p];
+    if (videoType) {
       const file = path.join(__dirname, p.slice(1));
       if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
       const stat = fs.statSync(file);
@@ -417,7 +419,7 @@ function createServer({ streamDelayMs = 0, metaDelayMs = 0, castDelayMs = 0, cas
         const start = s ? Number(s) : 0;
         const end = e ? Number(e) : stat.size - 1;
         res.writeHead(206, {
-          'Content-Type': 'video/webm',
+          'Content-Type': videoType,
           'Content-Range': `bytes ${start}-${end}/${stat.size}`,
           'Accept-Ranges': 'bytes',
           'Content-Length': end - start + 1,
@@ -426,7 +428,7 @@ function createServer({ streamDelayMs = 0, metaDelayMs = 0, castDelayMs = 0, cas
         return fs.createReadStream(file, { start, end }).pipe(res);
       }
       res.writeHead(200, {
-        'Content-Type': 'video/webm',
+        'Content-Type': videoType,
         'Content-Length': stat.size,
         'Accept-Ranges': 'bytes',
         'Access-Control-Allow-Origin': '*',

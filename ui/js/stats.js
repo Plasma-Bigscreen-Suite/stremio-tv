@@ -7,7 +7,7 @@
 // few numbers stand in.
 
 import { el } from './ui.js';
-import { audioOutputSummary } from './mpv-video.js';
+import { audioOutputSummary, rangeLabel } from './mpv-video.js';
 import { estimateCatchUp, describeCatchUp, RateMeter, streamBitrate } from './catchup.js';
 
 const POLL_MS = 1000;
@@ -157,7 +157,7 @@ export function createStatsPanel(video) {
     });
 
     const color = [vp.primaries, vp.gamma].filter(Boolean).join(' / ');
-    const hdr = /pq|hlg/i.test(vp.gamma || '') ? ' HDR' : '';
+    const hdr = rangeLabel(window.shell?.videoDiagnostics?.(), vp.gamma);
     const osd = p['osd-dimensions'] || {};
     const aParams = p['audio-params'] || {};
     const stalls = video.stalls || { count: 0, seconds: 0 };
