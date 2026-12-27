@@ -2,6 +2,8 @@
 # embedreferrer.cpp and main.cpp, which the integration level covers) built once into a static
 # library, and one tst_<name> program per tst_<name>.cpp.
 find_package(Qt6 REQUIRED COMPONENTS Test)
+# tst_hdrsurface runs a compositor of its own (fakecompositor.h).
+pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
 
 set(own_sources)
 foreach(source IN LISTS STREMIO_TV_OWN_SOURCES)
@@ -21,7 +23,7 @@ target_compile_definitions(stremio-tv-testlib PUBLIC
     STREMIO_TV_HAVE_DBUS)
 target_link_libraries(stremio-tv-testlib PUBLIC
     Qt6::Quick Qt6::Qml Qt6::Network Qt6::OpenGL Qt6::DBus Qt6::GuiPrivate PkgConfig::MPV PkgConfig::MOSQUITTO
-    PkgConfig::EGL stremio-tv-wayland)
+    PkgConfig::EGL stremio-tv-wayland PkgConfig::WAYLAND_SERVER)
 if(STREMIO_TV_COVERAGE)
     target_compile_options(stremio-tv-testlib PRIVATE --coverage -O0 -fprofile-update=atomic)
     target_link_options(stremio-tv-testlib PUBLIC --coverage)
@@ -32,7 +34,7 @@ endif()
 file(GLOB test_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tst_*.cpp")
 foreach(test_source IN LISTS test_sources)
     get_filename_component(name "${test_source}" NAME_WE)
-    qt_add_executable(${name} ${test_source} support.h)
+    qt_add_executable(${name} ${test_source} support.h fakecompositor.h)
     target_link_libraries(${name} PRIVATE stremio-tv-testlib Qt6::Test)
     target_compile_definitions(${name} PRIVATE TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../..")
     # The test's own copy of an inline function from a shell header (available(), core()) is

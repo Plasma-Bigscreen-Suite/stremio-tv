@@ -29,6 +29,7 @@ qt_add_qml_module(stremio-tv-native
         mpvcontroller.cpp mpvcontroller.h
         mpvitem.cpp mpvitem.h
         dynamicrange.cpp dynamicrange.h
+        hdrsurface.cpp hdrsurface.h
         shellbridge.cpp shellbridge.h
         embedreferrer.cpp embedreferrer.h
         bridgecontrol.cpp bridgecontrol.h
@@ -56,7 +57,7 @@ endif()
 # Test builds only (native/dev/run-tests.sh with COVERAGE=ON): gcov counters,
 # written when the process ends.
 option(STREMIO_TV_COVERAGE "Instrument the shell for line coverage" OFF)
-set(STREMIO_TV_OWN_SOURCES mpvcontroller.cpp mpvitem.cpp dynamicrange.cpp shellbridge.cpp embedreferrer.cpp
+set(STREMIO_TV_OWN_SOURCES mpvcontroller.cpp mpvitem.cpp dynamicrange.cpp hdrsurface.cpp shellbridge.cpp embedreferrer.cpp
     bridgecontrol.cpp mpris.cpp homeassistant.cpp phonesetup.cpp)
 if(STREMIO_TV_COVERAGE)
     target_compile_options(stremio-tv-native PRIVATE --coverage -O0 -fprofile-update=atomic)
