@@ -22,6 +22,10 @@ class ShellBridge : public QObject {
     Q_PROPERTY(QString version READ version CONSTANT)
     // True while mpv's video should show through the page.
     Q_PROPERTY(bool videoLayer READ videoLayer NOTIFY videoLayerChanged)
+    // Settings → HDR video, as the page last said: auto | off.
+    Q_PROPERTY(QString hdrMode READ hdrMode NOTIFY hdrModeChanged)
+    // What VideoOutput does with the stream playing, for the page's stats panel.
+    Q_PROPERTY(QVariantMap videoDiagnostics MEMBER videoDiagnostics_ NOTIFY videoDiagnosticsChanged)
 public:
     explicit ShellBridge(QObject *parent = nullptr);
     ~ShellBridge() override;
@@ -32,6 +36,7 @@ public:
     bool testMode() const;
     QString version() const;
     bool videoLayer() const { return videoLayer_; }
+    QString hdrMode() const { return hdrMode_; }
 
     // Fetch text (subtitles) without CORS; answers via proxyFetchDone(id, …).
     Q_INVOKABLE void proxyFetch(const QString &url, int requestId);
@@ -43,6 +48,8 @@ public:
     // Inhibit the screensaver only while something is playing.
     Q_INVOKABLE void setPlaybackActive(bool playing);
     Q_INVOKABLE void setVideoLayer(bool visible);
+    // Anything but "off" is "auto". Counts from the next file.
+    Q_INVOKABLE void setHdrMode(const QString &mode);
     // Test hook (STREMIO_TV_TEST=1): save the composited window — video
     // included — as a PNG.
     Q_INVOKABLE bool saveScreenshot(const QString &path);
@@ -62,6 +69,8 @@ signals:
     void windowBlur();
     void windowFocus();
     void videoLayerChanged();
+    void hdrModeChanged();
+    void videoDiagnosticsChanged();
     void updateDone(const QVariantMap &result);
 
 private:
@@ -70,6 +79,8 @@ private:
     bool inhibitPending_ = false;
     bool wantInhibit_ = false;
     bool videoLayer_ = false;
+    QString hdrMode_ = QStringLiteral("auto");
+    QVariantMap videoDiagnostics_;
     quint64 lastCpuTotal_ = 0, lastCpuIdle_ = 0, lastProcTicks_ = 0;
     qint64 lastStatsMs_ = 0;
     void updateInhibit();
