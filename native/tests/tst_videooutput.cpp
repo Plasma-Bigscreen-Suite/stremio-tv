@@ -10,6 +10,7 @@
 
 namespace {
 const QString kHdr = QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-hdr10.mkv");
+const QString kDolby = QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-dv5.mkv");
 const QString kSdr = QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample.webm");
 
 struct Item : MpvItem {
@@ -48,6 +49,7 @@ struct Surface : HdrSurface {
 
 struct Rig {
     QString missing;
+    bool appliesDolbyVision = true;
     Script script;
     QList<HdrSurfaceConfig> made;
     QPointer<HdrSurface> surface;
@@ -67,6 +69,7 @@ struct Rig {
             return surface = new Surface(config, script);
         };
         platform.output = [](QQuickWindow *) { return QSize(1280, 720); };
+        platform.appliesDolbyVision = appliesDolbyVision;
         platform.stepMs = stepMs;
         platform.firstFrameMs = firstFrameMs;
         window.resize(640, 360);
@@ -150,6 +153,32 @@ private slots:
         QVERIFY(rig.settles("path", QStringLiteral("embedded")));
         QVERIFY(support::waitFor([&] { return rig.item.modes.last() == Mode::Draw; }));
         QVERIFY(support::waitFor([&] { return rig.option("vid") == QLatin1String("auto"); }));
+    }
+
+    // Profile 5 looks right only with its metadata applied: on the surface where mpv does that,
+    // else in the window as before.
+    void dolbyVisionProfile5() {
+        {
+            Rig rig;
+            rig.build();
+            rig.load(kDolby);
+            QVERIFY(rig.settles("path", QStringLiteral("hdr-surface")));
+            QCOMPARE(rig.said("range"), QStringLiteral("DV P5"));
+            QVERIFY(rig.said("fallback").isEmpty());
+            QCOMPARE(rig.made.first().range.transfer, StreamRange::Pq);
+            QCOMPARE(qRound(rig.made.first().range.maxLuminance), 1001); // from the metadata
+            QVERIFY(rig.plays());
+        }
+        {
+            Rig rig;
+            rig.appliesDolbyVision = false;
+            rig.build();
+            rig.load(kDolby);
+            QVERIFY(rig.settles("fallback", QStringLiteral("Dolby Vision profile 5 is not supported in HDR")));
+            QCOMPARE(rig.said("path"), QStringLiteral("embedded"));
+            QVERIFY(rig.made.isEmpty());
+            QVERIFY(rig.plays());
+        }
     }
 
     void pauseSurvivesTheChange() {

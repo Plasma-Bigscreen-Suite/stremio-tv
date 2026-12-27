@@ -2,6 +2,7 @@
 // drawing test/lib/sample-hdr10.mkv through Mesa's software renderer.
 #include "hdrsurface.h"
 #include "mpvcontroller.h"
+#include "mpvrenderer.h"
 #include "fakecompositor.h"
 #include "support.h"
 #include <EGL/egl.h>
@@ -86,9 +87,9 @@ struct Rig {
         surface->start();
     }
     void start() { start(config()); }
-    bool plays() {
+    bool plays(const QString &file = kSample) {
         if (!support::waitFor([&] { return !ready->isEmpty() || !failed->isEmpty(); }, 15000) || ready->isEmpty()) return false;
-        mpv.command({QStringLiteral("loadfile"), kSample});
+        mpv.command({QStringLiteral("loadfile"), file});
         return support::waitFor([&] { return !shown->isEmpty(); }, 15000);
     }
     QString failure(int ms = 15000) {
@@ -170,6 +171,8 @@ private slots:
         QCOMPARE(rig.option("target-prim"), QStringLiteral("bt.2020"));
         QCOMPARE(rig.option("target-peak"), QStringLiteral("800"));
         const auto description = rig.surface->description();
+        QCOMPARE(description.value(QStringLiteral("renderer")).toString(),
+                 hasGpuNext(mpv_client_api_version()) ? QStringLiteral("gpu-next") : QStringLiteral("gpu"));
         QCOMPARE(description.value(QStringLiteral("depth")).toInt(), 10);
         QCOMPARE(description.value(QStringLiteral("width")).toInt(), 1280);
         QCOMPARE(description.value(QStringLiteral("tagged")).toBool(), true);
@@ -193,6 +196,31 @@ private slots:
         QCOMPARE(fake.seen().requests.last(), QStringLiteral("subsurface gone"));
         QCOMPARE(rig.option("target-trc"), QStringLiteral("auto"));
         QCOMPARE(rig.option("target-peak"), QStringLiteral("auto"));
+    }
+
+    // Dolby Vision profile 5 comes out as the BT.2020 PQ colours it was made from: white, yellow,
+    // cyan, green, magenta, red and blue of 203 and 20 cd/m², then white of 1000 cd/m².
+    void appliesDolbyVision() {
+        if (!hasGpuNext(mpv_client_api_version())) QSKIP("this libmpv has no gpu-next renderer in its render API");
+        FakeCompositor fake;
+        fake.preferred = false; // no limit from the display: nothing is tone-mapped
+        Rig rig(fake);
+        auto config = rig.config();
+        config.range.maxLuminance = 1001;
+        rig.start(config);
+        QVERIFY(rig.plays(QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-dv5.mkv")));
+        const auto seen = fake.seen();
+        const int on = 594, off = 365, bright = 769; // PQ, 10 bits
+        const int want[8][3] = {{on, on, on}, {on, on, off}, {off, on, on}, {off, on, off},
+                                {on, off, on}, {on, off, off}, {off, off, on}, {bright, bright, bright}};
+        QCOMPARE(seen.pixels.size(), 8);
+        for (int bar = 0; bar < 8; ++bar) {
+            for (int c = 0; c < 3; ++c) {
+                const int got = (seen.pixels[bar] >> (20 - 10 * c)) & 1023;
+                QVERIFY2(std::abs(got - want[bar][c]) <= 12,
+                         qPrintable(QStringLiteral("bar %1, colour %2: %3, not %4").arg(bar).arg(c).arg(got).arg(want[bar][c])));
+            }
+        }
     }
 
     // Nobody looks at the window, so the compositor never asks for a frame.

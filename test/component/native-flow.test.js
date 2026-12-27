@@ -132,6 +132,9 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
   await check('stats name the HDR output', await saysOfRange({ range: 'HDR10', path: 'hdr-surface', fallback: '',
     surface: { depth: 10, transfer: 'pq', primaries: 'bt.2020', maxLuminance: 800, maxCll: 800 } },
   'HDR10 as HDR (10-bit PQ bt.2020 800 nits, CLL 800)'), await resolutionRow());
+  await check('stats name Dolby Vision profile 5 as HDR', await saysOfRange({ range: 'DV P5', path: 'hdr-surface', fallback: '',
+    surface: { renderer: 'gpu-next', depth: 10, transfer: 'pq', primaries: 'bt.2020', maxLuminance: 1001, maxCll: 0 } },
+  'DV P5 as HDR (10-bit PQ bt.2020 1001 nits)'), await resolutionRow());
   await check('stats say why an HDR title is shown as SDR', await saysOfRange({ range: 'DV P5', path: 'embedded',
     fallback: 'Dolby Vision profile 5 is not supported in HDR', surface: {} },
   'DV P5 as SDR (Dolby Vision profile 5 is not supported in HDR)'), await resolutionRow());

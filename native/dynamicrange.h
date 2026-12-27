@@ -31,7 +31,8 @@ struct StreamRange {
 StreamRange streamRange(const QVariantMap &videoParams, const QVariantList &tracks);
 
 // Why this stream stays in the embedded (SDR) picture; empty when the HDR surface can show it.
-QString embeddedReason(const StreamRange &range);
+// appliesDolbyVision: mpv's renderer there applies Dolby Vision metadata (hasGpuNext()).
+QString embeddedReason(const StreamRange &range, bool appliesDolbyVision);
 
 // Everything mpv and the compositor have to agree on about the HDR surface.
 struct HdrTarget {

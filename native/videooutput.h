@@ -22,6 +22,7 @@
 #include "hdrsurface.h"
 #include "mpvcontroller.h"
 #include "mpvitem.h"
+#include "mpvrenderer.h"
 
 class VideoOutput : public QObject {
     Q_OBJECT
@@ -44,6 +45,8 @@ public:
         std::function<HdrSurface *(QQuickWindow *, HdrSurfaceConfig)> surface;
         // The resolution of the output the window is on.
         std::function<QSize(QQuickWindow *)> output;
+        // mpv's renderer on that surface applies Dolby Vision metadata.
+        bool appliesDolbyVision = hasGpuNext(mpv_client_api_version());
         int stepMs = 2000;        // the window drawing a frame, or a surface being set up
         int firstFrameMs = 20000; // the stream being read again from where it was
     };

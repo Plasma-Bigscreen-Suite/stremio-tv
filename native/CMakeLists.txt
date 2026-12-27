@@ -29,6 +29,7 @@ qt_add_qml_module(stremio-tv-native
         mpvcontroller.cpp mpvcontroller.h
         mpvitem.cpp mpvitem.h
         dynamicrange.cpp dynamicrange.h
+        mpvrenderer.h
         hdrsurface.cpp hdrsurface.h
         videooutput.cpp videooutput.h
         shellbridge.cpp shellbridge.h

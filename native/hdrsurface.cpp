@@ -1,4 +1,5 @@
 #include "hdrsurface.h"
+#include "mpvrenderer.h"
 #include "color-management-v1-client.h"
 #include "viewporter-client.h"
 #include <QByteArray>
@@ -400,6 +401,8 @@ QString HdrSurface::Session::startMpv(HdrSurface *owner) {
     mpv_render_param params[] = {
         {MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_OPENGL)},
         {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl},
+        // Applies Dolby Vision metadata, which profiles 5 and 10 need.
+        {kMpvRenderer, const_cast<char *>("gpu-next")},
         // Hardware decoded frames go straight to the GPU's textures.
         {MPV_RENDER_PARAM_WL_DISPLAY, config.display},
         {MPV_RENDER_PARAM_INVALID, nullptr},
@@ -539,6 +542,7 @@ void HdrSurface::run() {
     if (error.isEmpty()) {
         const auto describe = [&] {
             description_ = {
+                {QStringLiteral("renderer"), hasGpuNext(mpv_client_api_version()) ? QStringLiteral("gpu-next") : QStringLiteral("gpu")},
                 {QStringLiteral("depth"), session.depth},
                 {QStringLiteral("width"), session.pixels.width()},
                 {QStringLiteral("height"), session.pixels.height()},

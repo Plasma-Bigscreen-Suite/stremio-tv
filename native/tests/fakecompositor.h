@@ -34,6 +34,7 @@ struct FakeCompositor {
         QMap<QString, QList<int>> image; // the image description's requests and values
         QSize buffer, destination;
         uint32_t format = 0;
+        QList<uint32_t> pixels;         // eight across the middle, left to right
         int commits = 0;
     };
     Seen seen() {
@@ -135,6 +136,13 @@ private:
             QMutexLocker lock(&s->self->mutex_);
             s->self->seen_.buffer = {wl_shm_buffer_get_width(shm), wl_shm_buffer_get_height(shm)};
             s->self->seen_.format = wl_shm_buffer_get_format(shm);
+            s->self->seen_.pixels.clear();
+            wl_shm_buffer_begin_access(shm);
+            const auto *line = static_cast<const char *>(wl_shm_buffer_get_data(shm))
+                + wl_shm_buffer_get_height(shm) / 2 * wl_shm_buffer_get_stride(shm);
+            for (int i = 0; i < 8; ++i)
+                s->self->seen_.pixels << reinterpret_cast<const uint32_t *>(line)[(2 * i + 1) * wl_shm_buffer_get_width(shm) / 16];
+            wl_shm_buffer_end_access(shm);
             s->self->seen_.commits++;
             wl_buffer_send_release(s->buffer);
             s->buffer = nullptr;
