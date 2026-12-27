@@ -20,7 +20,8 @@ target_compile_definitions(stremio-tv-testlib PUBLIC
     STREMIO_TV_SOURCE_UI="${STREMIO_TV_UI_SRC}"
     STREMIO_TV_HAVE_DBUS)
 target_link_libraries(stremio-tv-testlib PUBLIC
-    Qt6::Quick Qt6::Qml Qt6::Network Qt6::OpenGL Qt6::DBus PkgConfig::MPV PkgConfig::MOSQUITTO)
+    Qt6::Quick Qt6::Qml Qt6::Network Qt6::OpenGL Qt6::DBus Qt6::GuiPrivate PkgConfig::MPV PkgConfig::MOSQUITTO
+    PkgConfig::EGL stremio-tv-wayland)
 if(STREMIO_TV_COVERAGE)
     target_compile_options(stremio-tv-testlib PRIVATE --coverage -O0 -fprofile-update=atomic)
     target_link_options(stremio-tv-testlib PUBLIC --coverage)
