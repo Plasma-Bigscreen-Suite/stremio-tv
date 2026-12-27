@@ -242,6 +242,7 @@ struct HdrSurface::Session {
     EGLContext context = EGL_NO_CONTEXT;
     EGLSurface eglSurface = EGL_NO_SURFACE;
     mpv_render_context *render = nullptr;
+    const char *renderer = "gpu";
 };
 
 HdrSurface::Session::~Session() {
@@ -397,12 +398,13 @@ QString HdrSurface::Session::startMpv(HdrSurface *owner) {
     options.set("target-trc", "pq");
     options.set("target-peak", QByteArray::number(target.targetPeak));
     options.set("hdr-compute-peak", "no");
+    // gpu-next also compresses highlights differently: only for the streams that need it.
+    renderer = config.range.needsDolbyVision() ? "gpu-next" : "gpu";
     mpv_opengl_init_params gl = {getProcAddress, nullptr};
     mpv_render_param params[] = {
         {MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_OPENGL)},
         {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl},
-        // Applies Dolby Vision metadata, which profiles 5 and 10 need.
-        {kMpvRenderer, const_cast<char *>("gpu-next")},
+        {kMpvRenderer, const_cast<char *>(renderer)},
         // Hardware decoded frames go straight to the GPU's textures.
         {MPV_RENDER_PARAM_WL_DISPLAY, config.display},
         {MPV_RENDER_PARAM_INVALID, nullptr},
@@ -542,7 +544,7 @@ void HdrSurface::run() {
     if (error.isEmpty()) {
         const auto describe = [&] {
             description_ = {
-                {QStringLiteral("renderer"), hasGpuNext(mpv_client_api_version()) ? QStringLiteral("gpu-next") : QStringLiteral("gpu")},
+                {QStringLiteral("renderer"), QString::fromLatin1(session.renderer)},
                 {QStringLiteral("depth"), session.depth},
                 {QStringLiteral("width"), session.pixels.width()},
                 {QStringLiteral("height"), session.pixels.height()},

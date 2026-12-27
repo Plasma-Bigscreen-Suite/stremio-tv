@@ -171,8 +171,7 @@ private slots:
         QCOMPARE(rig.option("target-prim"), QStringLiteral("bt.2020"));
         QCOMPARE(rig.option("target-peak"), QStringLiteral("800"));
         const auto description = rig.surface->description();
-        QCOMPARE(description.value(QStringLiteral("renderer")).toString(),
-                 hasGpuNext(mpv_client_api_version()) ? QStringLiteral("gpu-next") : QStringLiteral("gpu"));
+        QCOMPARE(description.value(QStringLiteral("renderer")).toString(), QStringLiteral("gpu"));
         QCOMPARE(description.value(QStringLiteral("depth")).toInt(), 10);
         QCOMPARE(description.value(QStringLiteral("width")).toInt(), 1280);
         QCOMPARE(description.value(QStringLiteral("tagged")).toBool(), true);
@@ -207,8 +206,10 @@ private slots:
         Rig rig(fake);
         auto config = rig.config();
         config.range.maxLuminance = 1001;
+        config.range.dolbyVisionProfile = 5;
         rig.start(config);
         QVERIFY(rig.plays(QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-dv5.mkv")));
+        QCOMPARE(rig.surface->description().value(QStringLiteral("renderer")).toString(), QStringLiteral("gpu-next"));
         const auto seen = fake.seen();
         const int on = 594, off = 365, bright = 769; // PQ, 10 bits
         const int want[8][3] = {{on, on, on}, {on, on, off}, {off, on, on}, {off, on, off},

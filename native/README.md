@@ -107,13 +107,14 @@ everything where one of these is missing, are drawn in the window as before.
   request.
 - If any step fails, the title plays in the window as SDR. *Stats* in the player shows the
   output or the reason; the log has the same (`HDR surface: ...`).
-- libmpv draws on the surface with its `gpu-next` renderer and in the window with `gpu`
-  (`mpvrenderer.h`). Only `gpu-next` applies Dolby Vision metadata. Profiles 5 and 10 need
-  that, so they go to the surface like HDR10; the output is ordinary PQ, not a Dolby Vision
-  signal to the TV.
+- Dolby Vision: profiles with an HDR10 or HLG picture underneath (7, 8) show that. Profiles 5
+  and 10 need their metadata applied, which only libmpv's `gpu-next` renderer does: the surface
+  is drawn with it for these two. Everything else, the window included, is drawn with `gpu`
+  (`mpvrenderer.h`); the two compress highlights differently. The output is ordinary PQ, not a
+  Dolby Vision signal to the TV.
 - The render API has `gpu-next` since client API 2.7, which no mpv release has yet: the Flatpak
-  pins a commit. On an older libmpv the surface is drawn with `gpu`, and profiles 5 and 10 stay in
-  the window. There their colours are wrong, as they are with *HDR video* off or without HDR.
+  pins a commit. On an older libmpv profiles 5 and 10 stay in the window. There their colours are
+  wrong, as they are with *HDR video* off or without HDR.
 
 ## Audio passthrough (Atmos/DTS) checklist
 

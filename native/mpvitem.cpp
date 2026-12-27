@@ -70,7 +70,7 @@ public:
             std::vector<mpv_render_param> params = {
                 { MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_OPENGL) },
                 { MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl },
-                // Not what libmpv now defaults to: SDR titles keep the picture they have.
+                // libmpv defaults to gpu-next where it has it. The picture stays as it is.
                 { kMpvRenderer, const_cast<char *>("gpu") },
             };
             // mpv's render API wants the window system's display for hardware
