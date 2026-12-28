@@ -24,6 +24,9 @@ struct StreamRange {
     bool hasPrimaries = false;
     std::array<double, 8> primaries {};
 
+    // Without the Dolby Vision metadata its colours are wrong: profile 5 has no HDR10 or HLG
+    // picture underneath, and profile 10 (AV1) does not say whether it has.
+    bool needsDolbyVision() const { return dolbyVisionProfile == 5 || dolbyVisionProfile == 10; }
     // SDR, HDR10, HLG, or DV P<profile>.
     QString name() const;
 };
@@ -31,7 +34,8 @@ struct StreamRange {
 StreamRange streamRange(const QVariantMap &videoParams, const QVariantList &tracks);
 
 // Why this stream stays in the embedded (SDR) picture; empty when the HDR surface can show it.
-QString embeddedReason(const StreamRange &range);
+// appliesDolbyVision: mpv has a renderer that applies Dolby Vision metadata (hasGpuNext()).
+QString embeddedReason(const StreamRange &range, bool appliesDolbyVision);
 
 // Everything mpv and the compositor have to agree on about the HDR surface.
 struct HdrTarget {

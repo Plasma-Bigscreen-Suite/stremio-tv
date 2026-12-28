@@ -20,6 +20,7 @@ browser-based UI tests.
 | `mpvitem.*` | `MpvVideo` QML item: OpenGL render of the mpv frames |
 | `videooutput.*` | decides per file where the video is drawn, the window or an HDR surface, and moves mpv's render context there |
 | `hdrsurface.*` | the HDR surface: a 10-bit BT.2020 PQ Wayland subsurface beneath the window, with its own render thread |
+| `mpvrenderer.h` | which of libmpv's two renderers a render context draws with |
 | `dynamicrange.*` | what a stream is (SDR, HDR10, HLG, Dolby Vision profile) and the luminances the HDR surface is described with |
 | `shellbridge.*` | `window.shell`: subtitle fetch, clipboard, quit, screensaver inhibit, update request |
 | `mpris.*` | MPRIS player on the session bus: state from the UI, position from libmpv, controls through the control hook's renderer path |
@@ -107,8 +108,13 @@ everything where one of these is missing, are drawn in the window as before.
 - If any step fails, the title plays in the window as SDR. *Stats* in the player shows the
   output or the reason; the log has the same (`HDR surface: ...`).
 - Dolby Vision: profiles with an HDR10 or HLG picture underneath (7, 8) show that. Profiles 5
-  and 10 stay in the window: mpv 0.42's render API has the renderer of `vo=gpu`, which does
-  not apply Dolby Vision metadata.
+  and 10 need their metadata applied, which only libmpv's `gpu-next` renderer does: the surface
+  is drawn with it for these two. Everything else, the window included, is drawn with `gpu`
+  (`mpvrenderer.h`); the two compress highlights differently. The output is ordinary PQ, not a
+  Dolby Vision signal to the TV.
+- The render API has `gpu-next` since client API 2.7, which no mpv release has yet: the Flatpak
+  pins a commit. On an older libmpv profiles 5 and 10 stay in the window. There their colours are
+  wrong, as they are with *HDR video* off or without HDR.
 
 ## Audio passthrough (Atmos/DTS) checklist
 

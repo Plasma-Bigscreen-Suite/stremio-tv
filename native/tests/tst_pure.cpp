@@ -2,6 +2,7 @@
 #include "dynamicrange.h"
 #include "homeassistant.h"
 #include "mpvcontroller.h"
+#include "mpvrenderer.h"
 #include "phonesetup_p.h"
 #include <QtTest>
 
@@ -255,12 +256,12 @@ private slots:
         };
         const auto plain = streamRange(sdr, tracks(0));
         QCOMPARE(plain.name(), QStringLiteral("SDR"));
-        QCOMPARE(embeddedReason(plain), QStringLiteral("the stream is SDR"));
+        QCOMPARE(embeddedReason(plain, true), QStringLiteral("the stream is SDR"));
         QVERIFY(!plain.hasPrimaries);
 
         const auto hdr = streamRange(pq, tracks(0));
         QCOMPARE(hdr.name(), QStringLiteral("HDR10"));
-        QVERIFY(embeddedReason(hdr).isEmpty());
+        QVERIFY(embeddedReason(hdr, false).isEmpty());
         QCOMPARE(hdr.maxLuminance, 4000.0);
         QCOMPARE(hdr.maxCll, 1200.0);
         QCOMPARE(hdr.maxFall, 250.0);
@@ -269,13 +270,19 @@ private slots:
 
         const auto hlg = streamRange({{"gamma", "hlg"}}, {});
         QCOMPARE(hlg.name(), QStringLiteral("HLG"));
-        QVERIFY(embeddedReason(hlg).isEmpty());
+        QVERIFY(embeddedReason(hlg, false).isEmpty());
 
         // Dolby Vision: profile 8 has an HDR10 picture underneath, profile 5 has not.
         QCOMPARE(streamRange(pq, tracks(8)).name(), QStringLiteral("DV P8"));
-        QVERIFY(embeddedReason(streamRange(pq, tracks(8))).isEmpty());
-        QCOMPARE(embeddedReason(streamRange(pq, tracks(5))), QStringLiteral("Dolby Vision profile 5 is not supported in HDR"));
-        QCOMPARE(embeddedReason(streamRange(pq, tracks(10))), QStringLiteral("Dolby Vision profile 10 is not supported in HDR"));
+        QVERIFY(embeddedReason(streamRange(pq, tracks(8)), false).isEmpty());
+        QCOMPARE(embeddedReason(streamRange(pq, tracks(5)), false), QStringLiteral("Dolby Vision profile 5 is not supported in HDR"));
+        QCOMPARE(embeddedReason(streamRange(pq, tracks(10)), false), QStringLiteral("Dolby Vision profile 10 is not supported in HDR"));
+        // Unless the renderer applies the metadata.
+        QVERIFY(embeddedReason(streamRange(pq, tracks(5)), true).isEmpty());
+        QVERIFY(embeddedReason(streamRange(pq, tracks(10)), true).isEmpty());
+        QVERIFY(!hasGpuNext(MPV_MAKE_VERSION(2, 6))); // mpv 0.42
+        QVERIFY(hasGpuNext(MPV_MAKE_VERSION(2, 7)));
+        QVERIFY(hasGpuNext(MPV_MAKE_VERSION(3, 0)));
     }
 
     void hdrTargets() {

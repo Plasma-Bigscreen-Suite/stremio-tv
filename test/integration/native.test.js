@@ -725,6 +725,17 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await check('HDR: stats name the output', !!await waitFor(async () => /HDR10 as HDR \(\d+-bit PQ bt\.2020/.test(await page.text('.stats-panel')), { timeout: 4000 }));
     await key('i');
 
+    // Dolby Vision profile 5: on the surface where libmpv applies its metadata (client API 2.7,
+    // the Flatpak's), in the window with an older one (the dev container's).
+    await open('sample-dv5.mkv');
+    await check('HDR: Dolby Vision profile 5 is recognised', !!await waitFor(async () => (await video()).range === 'DV P5'
+      && ((await video()).path === 'hdr-surface' || (await video()).fallback), { timeout: 25000 }), await describe());
+    const dolby = await video();
+    await check('HDR: and shown where its colours can be right', dolby.path === 'hdr-surface'
+      ? dolby.surface.renderer === 'gpu-next' && dolby.fallback === ''
+      : dolby.fallback === 'Dolby Vision profile 5 is not supported in HDR', JSON.stringify(dolby));
+    await advances('HDR: where it plays too');
+
     // The next title is SDR: back in the window, as ever.
     await open('sample.webm');
     await check('HDR: an SDR title is drawn in the window again', !!await waitFor(async () => (await video()).range === 'SDR'

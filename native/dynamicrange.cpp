@@ -48,11 +48,8 @@ StreamRange streamRange(const QVariantMap &params, const QVariantList &tracks) {
     return range;
 }
 
-QString embeddedReason(const StreamRange &range) {
-    // Profile 5 has no HDR10 or HLG picture underneath, and profile 10 (AV1) does not say
-    // whether it has. Their own colours need a renderer that applies the Dolby Vision
-    // metadata; libmpv's render API has none in the mpv we ship.
-    if (range.dolbyVisionProfile == 5 || range.dolbyVisionProfile == 10)
+QString embeddedReason(const StreamRange &range, bool appliesDolbyVision) {
+    if (range.needsDolbyVision() && !appliesDolbyVision)
         return QStringLiteral("Dolby Vision profile %1 is not supported in HDR").arg(range.dolbyVisionProfile);
     if (range.transfer == StreamRange::Sdr) return QStringLiteral("the stream is SDR");
     return {};

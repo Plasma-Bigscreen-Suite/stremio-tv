@@ -185,7 +185,7 @@ void VideoOutput::decide() {
     decided_ = true;
     playing_ = true;
     range_ = streamRange(params, controller_->getProperty(QStringLiteral("track-list")).toList());
-    QString reason = embeddedReason(range_);
+    QString reason = embeddedReason(range_, platform_.appliesDolbyVision);
     if (reason.isEmpty()) {
         if (mode_ != QLatin1String("auto")) reason = QStringLiteral("HDR is off in Settings");
         else if (!missing_.isEmpty()) reason = missing_;
