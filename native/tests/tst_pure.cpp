@@ -1,4 +1,5 @@
 // Unit tests: the shell's pure functions (no sockets, no bus, no player).
+#include "dynamicrange.h"
 #include "homeassistant.h"
 #include "mpvcontroller.h"
 #include "phonesetup_p.h"
@@ -237,6 +238,97 @@ private slots:
         mpv_node bytes {};
         bytes.format = MPV_FORMAT_BYTE_ARRAY;
         QVERIFY(!mpvNodeToVariant(&bytes).isValid());
+    }
+
+    // ---- dynamicrange: what a stream is, and what is said about it ----
+    void streamRanges() {
+        const QVariantMap sdr = {{"gamma", "bt.1886"}};
+        const QVariantMap pq = {{"gamma", "pq"}, {"min-luma", 0.005}, {"max-luma", 4000.0}, {"max-cll", 1200.0}, {"max-fall", 250.0},
+                                {"prim-red-x", 0.68}, {"prim-red-y", 0.32}, {"prim-green-x", 0.265}, {"prim-green-y", 0.69},
+                                {"prim-blue-x", 0.15}, {"prim-blue-y", 0.06}, {"prim-white-x", 0.3127}, {"prim-white-y", 0.329}};
+        const auto tracks = [](int profile) {
+            QVariantMap other = {{"type", "video"}, {"selected", false}, {"dolby-vision-profile", 5}};
+            QVariantMap audio = {{"type", "audio"}, {"selected", true}};
+            QVariantMap video = {{"type", "video"}, {"selected", true}};
+            if (profile) video.insert("dolby-vision-profile", profile);
+            return QVariantList{other, video, audio};
+        };
+        const auto plain = streamRange(sdr, tracks(0));
+        QCOMPARE(plain.name(), QStringLiteral("SDR"));
+        QCOMPARE(embeddedReason(plain), QStringLiteral("the stream is SDR"));
+        QVERIFY(!plain.hasPrimaries);
+
+        const auto hdr = streamRange(pq, tracks(0));
+        QCOMPARE(hdr.name(), QStringLiteral("HDR10"));
+        QVERIFY(embeddedReason(hdr).isEmpty());
+        QCOMPARE(hdr.maxLuminance, 4000.0);
+        QCOMPARE(hdr.maxCll, 1200.0);
+        QCOMPARE(hdr.maxFall, 250.0);
+        QVERIFY(hdr.hasPrimaries);
+        QCOMPARE(hdr.primaries[6], 0.3127);
+
+        const auto hlg = streamRange({{"gamma", "hlg"}}, {});
+        QCOMPARE(hlg.name(), QStringLiteral("HLG"));
+        QVERIFY(embeddedReason(hlg).isEmpty());
+
+        // Dolby Vision: profile 8 has an HDR10 picture underneath, profile 5 has not.
+        QCOMPARE(streamRange(pq, tracks(8)).name(), QStringLiteral("DV P8"));
+        QVERIFY(embeddedReason(streamRange(pq, tracks(8))).isEmpty());
+        QCOMPARE(embeddedReason(streamRange(pq, tracks(5))), QStringLiteral("Dolby Vision profile 5 is not supported in HDR"));
+        QCOMPARE(embeddedReason(streamRange(pq, tracks(10))), QStringLiteral("Dolby Vision profile 10 is not supported in HDR"));
+    }
+
+    void hdrTargets() {
+        StreamRange range;
+        range.transfer = StreamRange::Pq;
+        range.minLuminance = 0.0001;
+        range.maxLuminance = 4000;
+        range.maxCll = 1200;
+        range.maxFall = 250;
+        // A display that shows less than the stream was graded for: mpv maps down to it, once.
+        auto target = hdrTarget(range, 800);
+        QCOMPARE(target.targetPeak, 800);
+        QCOMPARE(target.maxLuminance, 800);
+        QCOMPARE(target.minLuminance, 0.0001);
+        QCOMPARE(target.maxCll, 800);
+        QCOMPARE(target.maxFall, 250);
+        // One that shows more, or did not say: untouched.
+        QCOMPARE(hdrTarget(range, 10000).targetPeak, 4000);
+        QCOMPARE(hdrTarget(range, 0).targetPeak, 4000);
+        QCOMPARE(hdrTarget(range, 0).maxCll, 1200);
+        // No mastering display, but a brightest pixel.
+        range.maxLuminance = 0;
+        range.minLuminance = 5; // nonsense
+        QCOMPARE(hdrTarget(range, 0).targetPeak, 1200);
+        QCOMPARE(hdrTarget(range, 0).minLuminance, 0.005);
+        // No metadata at all: every pixel as it is.
+        range.maxCll = range.maxFall = 0;
+        target = hdrTarget(range, 600);
+        QCOMPARE(target.targetPeak, 10000);
+        QCOMPARE(target.maxLuminance, 600);
+        QCOMPARE(target.maxCll, 0);
+        // HLG comes out of mpv as PQ, 1000 cd/m² at the most.
+        range.transfer = StreamRange::Hlg;
+        range.maxCll = 5000;
+        target = hdrTarget(range, 0);
+        QCOMPARE(target.targetPeak, 1000);
+        QCOMPARE(target.maxCll, 0);
+
+        QCOMPARE(pqDisplayPeak(800, 203), 800.0);
+        QCOMPARE(pqDisplayPeak(800, 406), 400.0);
+        QCOMPARE(pqDisplayPeak(800, 0), 800.0);
+        QCOMPARE(pqDisplayPeak(0, 203), 0.0);
+    }
+
+    void nativeBuffers() {
+        const QSize tv(3840, 2160);
+        // KWin's logical size at 2.25 is rounded; the buffer is the TV's pixels all the same.
+        QCOMPARE(nativeBufferSize({1707, 960}, 2.25, tv), tv);
+        QCOMPARE(nativeBufferSize({1706, 960}, 2.25, tv), tv);
+        QCOMPARE(nativeBufferSize({1920, 1080}, 2, tv), tv);
+        QCOMPARE(nativeBufferSize({1280, 720}, 2.25, tv), QSize(2880, 1620)); // a window
+        QCOMPARE(nativeBufferSize({1280, 720}, 1.5, {}), QSize(1920, 1080));  // unknown output
+        QCOMPARE(nativeBufferSize({0, 0}, 1, {}), QSize(1, 1));
     }
 };
 

@@ -7,6 +7,7 @@ the licenses of bundled fonts, vendored code, linked libraries or the Flatpak ru
 | Component | Source and notice | Distribution notes |
 |---|---|---|
 | QR Code generator library | Project Nayuki; native/third_party/qrcodegen/LICENSE and the existing source headers | MIT. Preserve Project Nayuki's notice. |
+| Wayland protocol definitions | wayland-protocols 1.48 (color-management-v1, viewporter); the copyright and license are in the XML files under native/third_party/wayland-protocols | MIT. Preserve the notices in the files. |
 | Inter font | ui/fonts/OFL.txt; copyright 2016 The Inter Project Authors | SIL Open Font License 1.1. The font keeps its own license. |
 | Qt and Qt WebEngine/Chromium | [Qt licensing](https://doc.qt.io/qt-6/licensing.html), [Qt WebEngine 6.10 licensing and third-party list](https://doc.qt.io/qt-6.10/qtwebengine-licensing.html) | The KDE runtime and Qt WebEngine BaseApp have their own licenses and third-party notices. |
 | FFmpeg | [FFmpeg licensing](https://ffmpeg.org/legal.html); source revision and build options in native/packaging/flatpak/io.github.shreyasajj.StremioTV.yml | The manifest enables GPL and version-3 components. This build must not be described as an entirely MIT-licensed binary distribution. |

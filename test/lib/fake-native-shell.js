@@ -209,6 +209,9 @@ module.exports = function installFakeNativeShell(options) {
     systemStats: () => Promise.resolve({ cpu: 97, process: 380, cores: 4 }),
     onWindowBlur: () => () => {},
     onWindowFocus: () => () => {},
+    // Settings → HDR video, as the UI last said; and what a test says became of the stream.
+    setHdrMode: (mode) => { state.hdrMode = mode; log.push(['hdrMode', mode]); },
+    videoDiagnostics: () => state.video,
     mpv,
     homeAssistant,
     bridge: options?.bridge ? {

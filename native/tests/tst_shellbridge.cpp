@@ -93,6 +93,18 @@ private slots:
         qunsetenv("STREMIO_TV_WINDOWED");
     }
 
+    void hdrMode() {
+        ShellBridge bridge;
+        QSignalSpy changed(&bridge, &ShellBridge::hdrModeChanged);
+        QCOMPARE(bridge.hdrMode(), QStringLiteral("auto"));
+        bridge.setHdrMode(QStringLiteral("off"));
+        QCOMPARE(bridge.hdrMode(), QStringLiteral("off"));
+        bridge.setHdrMode(QStringLiteral("off"));
+        QCOMPARE(changed.count(), 1);
+        bridge.setHdrMode(QStringLiteral("undefined"));
+        QCOMPARE(bridge.hdrMode(), QStringLiteral("auto"));
+    }
+
     void proxyFetch() {
         HttpServer http;
         ShellBridge bridge;

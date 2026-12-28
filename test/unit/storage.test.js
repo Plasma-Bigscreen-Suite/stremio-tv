@@ -13,6 +13,7 @@ test('settings fall back to the defaults and merge patches', async () => {
   assert.deepEqual(Storage.getSettings(), DEFAULT_SETTINGS);
   assert.equal(DEFAULT_SETTINGS.skipEnabled, true);
   assert.equal(DEFAULT_SETTINGS.skipSource, 'introdb');
+  assert.equal(DEFAULT_SETTINGS.hdrMode, 'auto');
   Storage.setSettings({ subtitleSize: 150 });
   Storage.setSettings({ haEnabled: true });
   assert.equal(Storage.getSettings().subtitleSize, 150);

@@ -76,6 +76,8 @@ flow('native shell end to end', async ({ check, cleanup }) => {
       STREMIO_TV_TEST: '1',
       // No updater runs here: give up on an unanswered update request quickly.
       STREMIO_TV_UPDATE_ACK_MS: '1500',
+      // The compositor here has no colour management: do everything else an HDR title needs.
+      STREMIO_TV_HDR_UNTAGGED: '1',
       QTWEBENGINE_REMOTE_DEBUGGING: `127.0.0.1:${CDP_PORT}`,
       // A container's /dev/shm is 64 MB. Chromium keeps its shared memory there (compositor
       // frames, and a 2 MB pipe per file:// load), and a page reload ran it out: module loads
@@ -504,6 +506,9 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   page.off('Fetch.requestPaused', answerTrailer);
   await page.evaluate((v) => window.stremioTV.Storage.setSettings({ trailerPreviews: v }), previews);
 
+  // ---- HDR titles leave the window for a surface beneath it; the page stays on top ----
+  await hdrChecks();
+
   // ---- Settings: native audio options ----
   await page.evaluate(() => document.querySelector('[data-screen="settings"]').focus());
   await key('Enter');
@@ -511,6 +516,7 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   const settingsText = await page.text('.screen:not(.hidden)');
   await check('settings has audio output device', settingsText.includes('Audio output device'));
   await check('settings has surround passthrough', settingsText.includes('Surround passthrough'));
+  await check('settings has HDR video, automatic', /HDR video\s*Automatic\./.test(settingsText));
   await shot('06-settings');
 
   // ---- Clipboard bridge ----
@@ -675,6 +681,82 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await killedLaunchChecks();
   }
   return;
+
+  async function hdrChecks() {
+    const open = (file) => page.evaluate(async (url) => {
+      (await import('./js/player.js')).openPlayer({ url, meta: { type: 'movie', id: 'mock:hdr', name: 'HDR title' }, streamTitle: 'HDR sample' });
+    }, `${mockAddon.BASE}/${file}`);
+    const video = () => page.evaluate(() => window.shell.videoDiagnostics());
+    const describe = async () => JSON.stringify(await video());
+    const onPath = (path) => waitFor(async () => (await video()).path === path, { timeout: 25000 });
+    // The window alone, without what lies beneath it: how much of it lets the video through.
+    const seeThrough = (file) => {
+      const png = PNG.sync.read(fs.readFileSync(file));
+      let clear = 0;
+      for (let i = 3; i < png.data.length; i += 4) if (png.data[i] < 8) clear++;
+      return clear / (png.data.length / 4);
+    };
+    const advances = async (label) => {
+      const t = await mpvGet('time-pos');
+      await check(label, !!await waitFor(async () => (await mpvGet('time-pos')) > t + 0.5 && !(await mpvGet('pause')), { timeout: 8000 }),
+        `${t} -> ${await mpvGet('time-pos')}`);
+    };
+    await open('sample-hdr10.mkv');
+    await check('HDR: the title gets its surface', !!await onPath('hdr-surface'), await describe());
+    const state = await video();
+    await check('HDR: recognised as HDR10, nothing to report', state.range === 'HDR10' && state.fallback === '', JSON.stringify(state));
+    await check('HDR: mpv writes BT.2020 PQ', (await mpvGet('target-trc')) === 'pq' && (await mpvGet('target-prim')) === 'bt.2020');
+    await check('HDR: it starts at the beginning', (await mpvGet('time-pos')) < 6, String(await mpvGet('time-pos')));
+    await advances('HDR: playback runs on the surface');
+    await page.waitForTimeout(500);
+    const clearShot = await shot('13-hdr-window');
+    await check('HDR: the window lets the video through', !!clearShot && seeThrough(clearShot) > 0.95, clearShot && String(seeThrough(clearShot)));
+    await key('Enter');
+    await check('HDR: OK pauses', !!await waitFor(() => mpvGet('pause'), { timeout: 3000 }));
+    await key('ArrowDown');
+    await page.waitForTimeout(600);
+    const overlayShot = await shot('14-hdr-overlay');
+    await check('HDR: the controls are drawn over it', !!overlayShot && (await playerClass('show-controls'))
+      && seeThrough(overlayShot) < seeThrough(clearShot) - 0.05, overlayShot && String(seeThrough(overlayShot)));
+    await key('Escape');
+    await key('Enter');
+    await check('HDR: OK resumes', !!await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 3000 }));
+    await key('i');
+    await check('HDR: stats name the output', !!await waitFor(async () => /HDR10 as HDR \(\d+-bit PQ bt\.2020/.test(await page.text('.stats-panel')), { timeout: 4000 }));
+    await key('i');
+
+    // The next title is SDR: back in the window, as ever.
+    await open('sample.webm');
+    await check('HDR: an SDR title is drawn in the window again', !!await waitFor(async () => (await video()).range === 'SDR'
+      && (await video()).path === 'embedded' && (await mpvGet('time-pos')) > 1, { timeout: 25000 }), await describe());
+    await page.waitForTimeout(500);
+    const sdrShot = await shot('15-sdr-after-hdr');
+    const sdrBars = sdrShot ? barShares(sdrShot) : { red: 0, blue: 0 };
+    await check('HDR: with its picture', sdrBars.red > 0.1 && sdrBars.blue > 0.1, JSON.stringify(sdrBars));
+    await check('HDR: and mpv writes SDR again', (await mpvGet('target-trc')) === 'auto', String(await mpvGet('target-trc')));
+
+    // Turned off in Settings: HDR titles stay in the window too.
+    await page.evaluate(() => window.stremioTV.Storage.setSettings({ hdrMode: 'off' }));
+    await open('sample-hdr10.mkv');
+    await check('HDR: off keeps the title in the window', !!await waitFor(async () => (await video()).range === 'HDR10'
+      && (await video()).fallback === 'HDR is off in Settings', { timeout: 25000 }), await describe());
+    await advances('HDR: where it plays');
+    await page.evaluate(() => window.stremioTV.Storage.setSettings({ hdrMode: 'auto' }));
+
+    // Leaving the player from the surface.
+    await open('sample-hdr10.mkv');
+    await check('HDR: on again', !!await onPath('hdr-surface'), await describe());
+    await key('Escape');
+    // The first Back only hides the controls when they are still up.
+    if (!await waitFor(() => playerClass('hidden'), { timeout: 1500 })) await key('Escape');
+    await check('HDR: Back leaves the player and the surface', !!await waitFor(async () => (await playerClass('hidden'))
+      && (await mpvGet('idle-active')) && (await video()).path === 'embedded', { timeout: 8000 }), await describe());
+    await page.evaluate(() => {
+      const lib = JSON.parse(localStorage.getItem('stv.library') || '{}');
+      delete lib['movie:mock:hdr'];
+      localStorage.setItem('stv.library', JSON.stringify(lib));
+    });
+  }
 
   // A second launch, on X11 this time, with the settings the first one stored: it plays
   // through libmpv, reconnects to Home Assistant, and is then killed. Without a clean

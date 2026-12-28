@@ -9,10 +9,10 @@ FROM debian:trixie
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential cmake ninja-build pkg-config \
-      qt6-base-dev qt6-declarative-dev qt6-webengine-dev qt6-webchannel-dev \
+      qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-webengine-dev qt6-webchannel-dev \
       qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtwebengine \
       qml6-module-qtwebchannel qml6-module-qtqml-workerscript qt6-wayland \
-      libmpv-dev libgl-dev libegl-dev libmosquitto-dev \
+      libmpv-dev libgl-dev libegl-dev libwayland-dev libmosquitto-dev \
       weston xvfb libxcb-cursor0 mesa-utils libgl1-mesa-dri libegl-mesa0 \
       pulseaudio pulseaudio-utils mosquitto mosquitto-clients \
       nodejs npm ca-certificates fonts-noto-core dbus gcovr locales \

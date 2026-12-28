@@ -121,6 +121,21 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
   await check('stats blame the CPU decoder', /software decoding HEVC 3840×2160 on the CPU/.test(stats));
   await check('stats blame the slow network', /downloading at 20\.0 Mbps, the stream needs 40\.6 Mbps/.test(stats));
   await shot('n3b-stats');
+  const resolutionRow = () => page.evaluate(() => [...document.querySelectorAll('.stats-row')]
+    .find((r) => r.textContent.startsWith('Resolution'))?.textContent || '');
+  await check('stats without a word from the shell only name HDR', /3840×2160@23\.976 HDR$/.test(await resolutionRow()), await resolutionRow());
+  const saysOfRange = async (video, want) => {
+    await page.evaluate((v) => { window.__fakeMpv.state.video = v; }, video);
+    for (let i = 0; i < 15 && !(await resolutionRow()).includes(want); i++) await page.waitForTimeout(200);
+    return (await resolutionRow()).includes(want);
+  };
+  await check('stats name the HDR output', await saysOfRange({ range: 'HDR10', path: 'hdr-surface', fallback: '',
+    surface: { depth: 10, transfer: 'pq', primaries: 'bt.2020', maxLuminance: 800, maxCll: 800 } },
+  'HDR10 as HDR (10-bit PQ bt.2020 800 nits, CLL 800)'), await resolutionRow());
+  await check('stats say why an HDR title is shown as SDR', await saysOfRange({ range: 'DV P5', path: 'embedded',
+    fallback: 'Dolby Vision profile 5 is not supported in HDR', surface: {} },
+  'DV P5 as SDR (Dolby Vision profile 5 is not supported in HDR)'), await resolutionRow());
+  await page.evaluate(() => { window.__fakeMpv.state.video = undefined; });
   await press('Enter', 200);
   await check('OK still pauses with the panel open', await page.evaluate(() => window.__fakeMpv.state.pause === true));
   await press('Enter', 200);
@@ -232,6 +247,7 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
   await updateChecks();
   await homeAssistantChecks();
   await passthroughPauseChecks();
+  await hdrChecks();
 
   await check('no uncaught page errors', pageErrors.length === 0, pageErrors.join(' | '));
   await saveJsCoverage();
@@ -507,6 +523,48 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
     await page.waitForTimeout(500);
     await check('update: a failure without a reason still says so', (await toasts()).includes('The update failed.'), (await toasts()).join(' | '));
     await runs();
+  }
+
+  // ---- Settings → HDR video, and what the shell is told before each file ----
+  async function hdrChecks() {
+    await page.evaluate(() => window.stremioTV.router.push('settings'));
+    const sel = '.screen:not(.hidden) [data-setting="hdr"]';
+    await page.waitForSelector(sel, { timeout: 5000 });
+    await page.waitForTimeout(300);
+    const row = () => page.locator(sel).textContent();
+    await check('Settings offers HDR video, automatic by default', (await row()).startsWith('HDR videoAutomatic.'), await row());
+    const labels = await page.locator('.screen:not(.hidden) .setting-item .li-title').allTextContents();
+    await check('it follows the audio settings', labels[labels.indexOf('HDR video') - 1] === 'Passthrough pause', labels.join('|'));
+    await check('it looks like its neighbours', await page.evaluate((q) => {
+      const item = document.querySelector(q);
+      const style = (n) => { const c = getComputedStyle(n); return [n.className, c.padding, c.fontSize, c.color, c.backgroundColor, n.offsetWidth].join(); };
+      return style(item) === style(item.previousElementSibling);
+    }, sel));
+    await shot('n9-settings-hdr');
+    await page.evaluate((q) => document.querySelector(q).focus(), sel);
+    await press('Enter', 300);
+    await check('Automatic and Off are offered',
+      (await page.locator('#modal-root .list-item').allTextContents()).map((t) => t.replace(/[^A-Za-z]/g, '')).join('|') === 'Automatic|Off',
+      (await page.locator('#modal-root .list-item').allTextContents()).join('|'));
+    await press('Escape', 300);
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('stv.settings') || '{}').hdrMode);
+    await check('Back changes nothing', (await row()).startsWith('HDR videoAutomatic.') && (await stored()) !== 'off', String(await stored()));
+    await press('Enter', 300);
+    await press('ArrowDown', 150);
+    await press('Enter', 400);
+    await check('Off is stored and shown', (await stored()) === 'off' && (await row()).startsWith('HDR videoOff.'), await row());
+
+    await page.evaluate(async (url) => {
+      window.__mpvLog.length = 0;
+      (await import('./js/player.js')).openPlayer({ url, meta: { type: 'movie', id: 'mock:movie3', name: 'Mock Movie 3' }, streamTitle: 'x' });
+    }, `${mockAddon.BASE}/sample.webm`);
+    const told = await page.evaluate(() => window.__mpvLog.map((l) => (l[0] === 'hdrMode' ? `hdr=${l[1]}` : l[1])));
+    await check('the shell hears of it before the file is opened', told.includes('hdr=off')
+      && told.indexOf('hdr=off') < told.indexOf('loadfile'), told.join(' '));
+    await page.waitForTimeout(600);
+    await press('Escape', 400);
+    if (await playerOpen()) await press('Escape', 400);
+    await check('player closed after the HDR check', !(await playerOpen()));
   }
 
   // ---- Settings → Passthrough pause: Dolby/DTS pause signal (patched mpv) ----

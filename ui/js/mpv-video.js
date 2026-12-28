@@ -27,6 +27,26 @@ export function applyAudioOutput(mpv, settings) {
   mpv.set('audio-spdif-pause-bursts', settings.passthroughPause === 'bursts');
 }
 
+// Settings → HDR video. Counts from the next file the shell opens.
+export const HDR_MODES = [
+  { label: 'Automatic', value: 'auto' },
+  { label: 'Off', value: 'off' },
+];
+export function applyHdrMode(settings) {
+  window.shell.setHdrMode?.(settings.hdrMode);
+}
+
+// The dynamic range, for the stats panel's resolution line: what the stream has and how it is
+// shown. `d` is shell.videoDiagnostics(); a shell without it leaves mpv's transfer function.
+export function rangeLabel(d, gamma) {
+  if (!d?.range) return /pq|hlg/i.test(gamma || '') ? ' HDR' : '';
+  if (d.range === 'SDR') return '';
+  if (d.path !== 'hdr-surface') return ` ${d.range} as SDR${d.fallback ? ` (${d.fallback})` : ''}`;
+  const s = d.surface || {};
+  const levels = [s.maxLuminance && `${s.maxLuminance} nits`, s.maxCll && `CLL ${s.maxCll}`].filter(Boolean).join(', ');
+  return ` ${d.range} as HDR (${[s.depth && `${s.depth}-bit`, s.transfer === 'pq' ? 'PQ' : '', s.primaries, levels].filter(Boolean).join(' ')})`;
+}
+
 // Passthrough through a sound server (PipeWire, Pulse) loops the last
 // fraction of a second when the bitstream stops: the stream stays linked
 // with nothing to send, and the HDMI sink can't fill an IEC 61937 stream with

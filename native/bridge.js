@@ -90,6 +90,10 @@
         quit: () => native.quit(),
         setPlaybackActive: (playing) => native.setPlaybackActive(!!playing),
         setVideoLayer: (visible) => native.setVideoLayer(!!visible),
+        // Settings → HDR video (auto | off), from the next file on; and what became of the
+        // stream playing: { range, dolbyVisionProfile, path, surface, fallback }.
+        setHdrMode: (mode) => native.setHdrMode(String(mode)),
+        videoDiagnostics: () => native.videoDiagnostics,
         onWindowBlur: listeners(native.windowBlur),
         onWindowFocus: listeners(native.windowFocus),
         saveScreenshot: (path) => new Promise((resolve) => native.saveScreenshot(String(path), resolve)),
