@@ -54,8 +54,10 @@ export function setCommandHandler(fn) {
 }
 
 // The native bridge uses the existing player actions; MQTT parsing stays unchanged.
+// False without a player that takes the command. A command with more to say than "done"
+// (releasing the audio) answers a promise of it.
 export function runPlayerCommand(command) {
-  return commandHandler ? commandHandler(command) !== false : false;
+  return commandHandler ? commandHandler(command) ?? true : false;
 }
 
 // Parse an incoming command: { action } or { action: 'seek', by }, or null.

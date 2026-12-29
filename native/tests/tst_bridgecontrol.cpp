@@ -1,6 +1,8 @@
 // BridgeControl on a private session bus (run-tests.sh starts one): requests arrive from a
-// second connection, as they would from another process.
+// second connection, as they would from another process. audio_open comes from a real libmpv that
+// outputs nothing (vo=null, ao=null).
 #include "bridgecontrol.h"
+#include "mpvcontroller.h"
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCall>
@@ -11,6 +13,7 @@
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QTest>
+#include <clocale>
 #include <limits>
 
 namespace {
@@ -78,6 +81,8 @@ private slots:
         QTest::newRow("unknown command") << text({{"id", "a"}, {"command", "reboot"}}) << "unsupported";
         QTest::newRow("unknown field") << text({{"id", "a"}, {"command", "play"}, {"url", "x"}}) << "invalid_request";
         QTest::newRow("seek field on play") << text({{"id", "a"}, {"command", "play"}, {"position", 1}}) << "invalid_request";
+        QTest::newRow("release_audio not bool") << text({{"id", "a"}, {"command", "pause"}, {"release_audio", 1}}) << "invalid_request";
+        QTest::newRow("release_audio on play") << text({{"id", "a"}, {"command", "play"}, {"release_audio", true}}) << "invalid_request";
         QTest::newRow("content type") << text({{"id", "a"}, {"command", "open"}, {"content_type", "channel"}, {"content_id", "tt1"}}) << "unsupported";
         QTest::newRow("resume not bool") << text({{"id", "a"}, {"command", "open"}, {"content_type", "movie"}, {"content_id", "tt1"}, {"resume", 1}}) << "invalid_request";
         QTest::newRow("movie id") << text({{"id", "a"}, {"command", "open"}, {"content_type", "movie"}, {"content_id", "-tt1"}}) << "invalid_request";
@@ -119,7 +124,9 @@ private slots:
         const auto result = state.value("result").toObject();
         QCOMPARE(result.value("protocol").toInt(), 1);
         QCOMPARE(result.value("ready").toBool(true), false);
-        QCOMPARE(result.value("capabilities").toArray().size(), 4);
+        QCOMPARE(result.value("capabilities").toArray(), (QJsonArray{"play", "pause", "stop", "seek", "release_audio"}));
+        // No player open, or none at all: nothing holds the output.
+        QCOMPARE(result.value("media").toObject(), (QJsonObject{{"audio_open", false}}));
         QCOMPARE(result.value("browse").toBool(), true);
 
         const auto focused = await(send(text({{"id", "f1"}, {"command", "focus"}})));
@@ -271,6 +278,57 @@ private slots:
         QCOMPARE(request.value("limit").toInt(), 50);
         control.complete(QStringLiteral("w2"), {{"ok", true}});
         QCOMPARE(await(paged).value("ok").toBool(), true);
+    }
+
+    void releaseAudioReachesTheRenderer() {
+        BridgeControl control;
+        control.setReady(true);
+        QSignalSpy requested(&control, &BridgeControl::requested);
+        auto call = send(text({{"id", "r1"}, {"command", "pause"}, {"release_audio", true}}));
+        QTRY_COMPARE(requested.count(), 1);
+        QCOMPARE(requested.at(0).at(0).toMap().value("release_audio"), QVariant(true));
+        control.complete(QStringLiteral("r1"), {{"ok", true}, {"result", QVariantMap{{"command", "pause"}, {"audio_open", false}}}});
+        QCOMPARE(await(call).value("result").toObject().value("audio_open"), QJsonValue(false));
+    }
+
+    // audio_open is libmpv's own answer, whatever the page published, and its changes are news.
+    void audioOpenFollowsLibmpv() {
+        std::setlocale(LC_NUMERIC, "C");
+        qputenv("STREMIO_TV_MPV_OPTIONS", "vo=null,ao=null");
+        BridgeControl control;
+        MpvController mpv, other;
+        QSignalSpy players(&control, &BridgeControl::playerChanged);
+        control.setPlayer(&other);
+        control.setPlayer(&mpv);
+        control.setPlayer(&mpv);
+        QCOMPARE(players.count(), 2);
+        QCOMPARE(control.player(), &mpv);
+        int n = 0;
+        auto audioOpen = [&] {
+            const auto state = await(send(text({{"id", QStringLiteral("a%1").arg(++n)}, {"command", "get_state"}})));
+            return state.value("result").toObject().value("media").toObject().value("audio_open");
+        };
+        control.setReady(true);
+        control.publish({{"state", "playing"}, {"audio_open", true}});
+        QCOMPARE(audioOpen(), QJsonValue(false));
+
+        QSignalSpy changed(&control, &BridgeControl::StateChanged);
+        mpv.command({"loadfile", QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample.webm")});
+        QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 1, 10000);
+        QCOMPARE(audioOpen(), QJsonValue(true));
+        mpv.setOption("pause", true);
+        QTRY_VERIFY(mpv.getProperty("pause").toBool());
+        QCOMPARE(audioOpen(), QJsonValue(true));
+        mpv.setOption("aid", "no");
+        QTRY_COMPARE(changed.count(), 2);
+        QCOMPARE(audioOpen(), QJsonValue(false));
+        mpv.setOption("aid", "1");
+        mpv.setOption("pause", false);
+        QTRY_COMPARE(changed.count(), 3);
+        QCOMPARE(audioOpen(), QJsonValue(true));
+        mpv.command({"stop"});
+        QTRY_COMPARE(changed.count(), 4);
+        QCOMPARE(audioOpen(), QJsonValue(false));
     }
 
     // StateChanged tells bus listeners to read the state again; ordinary progress is not news.

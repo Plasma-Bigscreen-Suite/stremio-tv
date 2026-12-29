@@ -12,6 +12,7 @@
 #include <QVariant>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <mpv/client.h>
@@ -51,6 +52,15 @@ public:
     // Several properties in one round trip (stats overlay); unavailable
     // ones are left out.
     Q_INVOKABLE QVariantMap getProperties(const QStringList &names) const;
+    // Whether mpv holds an audio output right now.
+    bool audioOpen() const { return !getProperty(QStringLiteral("current-ao")).toString().isEmpty(); }
+
+    // For the shell itself, out of the page's reach:
+    // sees every libmpv event before the controller handles it.
+    void setObserver(std::function<void(const mpv_event &)> observer) { observer_ = std::move(observer); }
+    // Pauses without telling anyone while the video changes surfaces. `pause` reads and sets
+    // as if nothing happened meanwhile; letting go applies what it was set to last.
+    void holdPause(bool hold);
 
 signals:
     void propertyChanged(const QString &name, const QVariant &value);
@@ -66,6 +76,10 @@ private:
     std::shared_ptr<MpvCore> core_;
     QHash<QString, QVariant> throttled_;
     QTimer throttleTimer_;
+    std::function<void(const mpv_event &)> observer_;
+    enum class PauseHold { None, Held, LettingGo } pauseHold_ = PauseHold::None;
+    bool wantedPause_ = false;
+    void setPause(bool pause, quint64 reply);
     void handlePropertyChange(const QString &name, const QVariant &value);
 };
 

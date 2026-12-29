@@ -27,7 +27,10 @@ export function validateRequest(request) {
     const {offset = 0, limit = 50} = request;
     if (!Number.isInteger(offset) || offset < 0 || offset > 1000000 || !Number.isInteger(limit) || limit < 1 || limit > 50)
       fail('Invalid page bounds');
-  } else if (!['play', 'pause', 'stop'].includes(request.command)) throw new BridgeError('unsupported', 'Unsupported renderer command');
+  } else if (request.command === 'pause') {
+    allowed.add('release_audio');
+    if (request.release_audio !== undefined && typeof request.release_audio !== 'boolean') fail('release_audio must be boolean');
+  } else if (!['play', 'stop'].includes(request.command)) throw new BridgeError('unsupported', 'Unsupported renderer command');
   if (Object.keys(request).some(k => !allowed.has(k))) fail('Unknown request fields');
   return request;
 }
@@ -55,8 +58,11 @@ export async function executeRequest(raw, deps) {
   }
   if (request.command !== 'open') {
     const cmd = request.command === 'seek' ? {action: 'seek_absolute', position: request.position} : {action: request.command};
-    if (!deps.runPlayerCommand(cmd)) throw new BridgeError('not_playing', 'No active player supports this command');
-    return {command: request.command};
+    if (request.release_audio) cmd.releaseAudio = true;
+    // Releasing the audio answers {audio_open} once the output is closed, or was given time to.
+    const done = await deps.runPlayerCommand(cmd);
+    if (!done) throw new BridgeError('not_playing', 'No active player supports this command');
+    return {command: request.command, ...done};
   }
   const type = request.content_type === 'movie' ? 'movie' : 'series';
   const id = request.content_type === 'episode' ? request.content_id.series_id : request.content_id;

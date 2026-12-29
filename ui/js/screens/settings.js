@@ -3,10 +3,11 @@
 import { el, toast, pickerModal, confirmModal } from '../ui.js';
 import { Storage } from '../storage.js';
 import { oskPrompt } from '../keyboard.js';
-import { nativeMpvAvailable, PASSTHROUGH_PRESETS, pauseBurstsSupported } from '../mpv-video.js';
+import { nativeMpvAvailable, HDR_MODES, PASSTHROUGH_PRESETS, pauseBurstsSupported } from '../mpv-video.js';
 import { haAvailable, statusText } from '../homeassistant.js';
 import { icon } from '../icons.js';
 import { castSummary } from './castmore.js';
+import { skipSummary } from './skip.js';
 
 export async function render({ router }) {
   const root = el('div', { class: 'screen' });
@@ -90,6 +91,9 @@ export async function render({ router }) {
   // Cast & more
   settingItem('Cast & more', castSummary(settings), () => router.push('castmore'), { attrs: { 'data-setting': 'cast-more' } });
 
+  // Skip intro and credits
+  settingItem('Skip intro and credits', skipSummary(settings), () => router.push('skip'), { attrs: { 'data-setting': 'skip' } });
+
   // Which rows appear on Home, and in what order.
   settingItem(
     'Home catalogs',
@@ -160,6 +164,25 @@ export async function render({ router }) {
     }
   }
 
+  // HDR video (native shell only)
+  if (window.shell?.setHdrMode) {
+    const mode = HDR_MODES.find((m) => m.value === settings.hdrMode) || HDR_MODES[0];
+    settingItem(
+      'HDR video',
+      `${mode.label}. Automatic sends HDR10 and HLG titles as HDR when the desktop runs in HDR; ` +
+        'otherwise, and with Off, they are converted to SDR.',
+      async () => {
+        const chosen = await pickerModal('HDR video', HDR_MODES, { selectedValue: mode.value });
+        if (chosen !== null) {
+          Storage.setSettings({ hdrMode: chosen });
+          toast('Applies from the next video you play');
+          router.refresh();
+        }
+      },
+      { attrs: { 'data-setting': 'hdr' } }
+    );
+  }
+
   // Home Assistant (native shell only)
   if (haAvailable()) {
     const item = settingItem('Home Assistant', '', () => router.push('homeassistant'), { attrs: { 'data-setting': 'home-assistant' } });
@@ -187,6 +210,39 @@ export async function render({ router }) {
       router.refresh();
     }
   });
+
+  // Update now (native shell; the box's updater does the work)
+  if (window.shell?.update) {
+    const version = window.shell.version;
+    const idle = `${version ? `Version ${version}. ` : ''}Checks for a new release and installs it now. ` +
+      'The new version starts the next time the app is opened.';
+    let busy = false;
+    const item = settingItem('Update Stremio TV', idle, async () => {
+      if (busy) return;
+      busy = true;
+      const sub = item.querySelector('.li-sub');
+      const run = async (force) => {
+        sub.textContent = force ? 'Installing the latest release again…' : 'Checking for a new release…';
+        const result = await window.shell.update(force);
+        sub.textContent = idle;
+        return result;
+      };
+      let result = await run(false);
+      // Already the newest: offer to install it again anyway.
+      if (result.state === 'current' &&
+          await confirmModal(`Stremio TV ${result.detail} is already the newest release.`, { okLabel: 'Install it again', cancelLabel: 'Close' })) {
+        result = await run(true);
+      }
+      if (result.state === 'installed') {
+        toast(`Stremio TV ${result.detail} is installed. It starts the next time the app is opened.`, 'info', 8000);
+      } else if (result.state === 'unavailable') {
+        toast('Updates are not set up on this box. Run the auto-update install command from the README once.', 'error', 8000);
+      } else if (result.state === 'failed') {
+        toast(result.detail || 'The update failed.', 'error', 8000);
+      }
+      busy = false;
+    }, { attrs: { 'data-setting': 'update' } });
+  }
 
   // About + exit
   settingItem('About', 'Stremio TV — a remote-first Stremio client for Plasma Bigscreen. Addon-protocol compatible (AIOStreams, Cinemeta, …).', () => {});

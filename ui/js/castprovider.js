@@ -1,10 +1,13 @@
 // Cast & more: optional enrichment. The only module of the feature that uses the
 // network, and only for add-ons that declare the `castinfo` resource and for TMDB when
 // the user has set a key. Nothing here ever sees a stream URL. Every failure is quiet.
+// With a proxy set (castproxy.js), every TMDB request and photo goes through it; a proxy
+// that is picked but incomplete means TMDB is not asked at all, never asked directly.
 
 import { addonsFor, getJSON, getResource } from './addons.js';
 import { imdbId } from './art.js';
 import { castExtras, clean, compact, fold, mergeCast, posInt, safeUrl } from './castinfo.js';
+import { proxyTag, throughProxy } from './castproxy.js';
 
 export const TMDB_ATTRIBUTION = 'This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.';
 
@@ -49,9 +52,14 @@ function tmdbRequest(path, key, params = {}) {
 }
 
 const tmdbGet = (path, ctx, params) => {
-  const { url, headers } = tmdbRequest(path, ctx.tmdbKey, params);
+  const { url, headers } = throughProxy(ctx.proxy, tmdbRequest(path, ctx.tmdbKey, params));
   return ctx.fetchJson(url, { signal: ctx.signal, headers });
 };
+
+const usable = (proxy) => !proxy || proxy.ready === true;
+const viaProxy = (url, proxy) => (url && proxy ? throughProxy(proxy, { url }).url : url);
+const withPhoto = (proxy) => (p) => (p.photo ? { ...p, photo: viaProxy(p.photo, proxy) } : p);
+const proxiedCast = (cast, proxy) => (cast && proxy ? { ...cast, people: cast.people.map(withPhoto(proxy)), crew: cast.crew.map(withPhoto(proxy)) } : cast);
 
 const tmdbImage = (path, size) => (typeof path === 'string' && /^\/[\w.-]+$/.test(path) ? `${TMDB_IMAGES}${size}${path}` : undefined);
 
@@ -108,7 +116,7 @@ async function tmdbMovie(meta, ctx) {
   const id = posInt(meta.moviedb_id) ?? await findTmdbId(meta, ctx, 'movie_results');
   if (!id) return null;
   const credits = await tmdbGet(`/movie/${id}/credits`, ctx);
-  return { label: 'Cast', people: tmdbCastList(credits?.cast, characterOf), crew: tmdbCrewList(credits?.crew, jobOf) };
+  return proxiedCast({ label: 'Cast', people: tmdbCastList(credits?.cast, characterOf), crew: tmdbCrewList(credits?.crew, jobOf) }, ctx.proxy);
 }
 
 async function tmdbSeries(meta, ctx) {
@@ -118,10 +126,10 @@ async function tmdbSeries(meta, ctx) {
   if (ep) {
     const credits = await tmdbGet(`/tv/${id}/season/${ep.season}/episode/${ep.episode}/credits`, ctx);
     const people = tmdbCastList([...(credits?.cast ?? []), ...(credits?.guest_stars ?? [])].filter(Boolean), characterOf);
-    if (people.length) return { label: 'Episode cast', people, crew: tmdbCrewList(credits.crew, jobOf) };
+    if (people.length) return proxiedCast({ label: 'Episode cast', people, crew: tmdbCrewList(credits.crew, jobOf) }, ctx.proxy);
   }
   const credits = await tmdbGet(`/tv/${id}/aggregate_credits`, ctx);
-  return { label: 'Series cast', people: tmdbCastList(credits?.cast, rolesCharacter), crew: tmdbCrewList(credits?.crew, jobsOf) };
+  return proxiedCast({ label: 'Series cast', people: tmdbCastList(credits?.cast, rolesCharacter), crew: tmdbCrewList(credits?.crew, jobsOf) }, ctx.proxy);
 }
 
 // ---- add-ons ---------------------------------------------------------------
@@ -145,25 +153,25 @@ function mergeExtras(list) {
 }
 
 const quiet = (what) => (e) => {
-  // Without the query: a request's address can carry the user's API key.
-  console.debug(`cast: ${what} failed`, String(e?.message ?? e).replace(/\?\S*/g, ''));
+  // Only the host of any address: the rest can carry the user's API key or a proxy password.
+  console.debug(`cast: ${what} failed`, String(e?.message ?? e).replace(/(https?:\/\/[^/\s?#]+)\S*/g, '$1').replace(/\?\S*/g, ''));
   return null;
 };
 
-export async function loadCastExtras({ meta, videoId, duration, tmdbKey, tabs, signal, fetchJson } = {}) {
+export async function loadCastExtras({ meta, videoId, duration, tmdbKey, proxy, tabs, signal, fetchJson } = {}) {
   const type = meta?.type;
   if (type !== 'movie' && type !== 'series') return emptyExtras();
   const id = type === 'series' && videoId ? videoId : meta.id;
   const key = clean(tmdbKey, 200);
   const wanted = Array.isArray(tabs) ? tabs : ['cast', 'trivia', 'music', 'crew'];
   const addons = addonsFor('castinfo', type, id);
-  const useTmdb = !!key && !!imdbId(meta);
+  const useTmdb = !!key && !!imdbId(meta) && usable(proxy);
   if (!addons.length && !useTmdb) return emptyExtras();
 
-  const cacheKey = [type, id, Math.round(duration || 0), key ?? '', wanted.join(), addons.map((a) => a.transportUrl).join()].join('|');
+  const cacheKey = [type, id, Math.round(duration || 0), key ?? '', proxyTag(proxy), wanted.join(), addons.map((a) => a.transportUrl).join()].join('|');
   if (cache.has(cacheKey)) return cache.get(cacheKey);
 
-  const ctx = { type, id, videoId: videoId ?? id, duration, tmdbKey: key, signal, fetchJson: fetchJson ?? defaultFetchJson };
+  const ctx = { type, id, videoId: videoId ?? id, duration, tmdbKey: key, proxy, signal, fetchJson: fetchJson ?? defaultFetchJson };
   // A provider that failed is asked again next time; only whole answers are kept.
   let failed = false;
   const miss = (what) => (e) => { failed = true; return quiet(what)(e); };
@@ -217,24 +225,24 @@ function profileCredits(list, meta) {
     .map((c) => { delete c.popularity; return c; });
 }
 
-export const hasProfile = (person, { tmdbKey } = {}) =>
-  !!(person && (person.bio || person.credits?.length || (clean(tmdbKey, 200) && posInt(person.tmdbId))));
+export const hasProfile = (person, { tmdbKey, proxy } = {}) =>
+  !!(person && (person.bio || person.credits?.length || (clean(tmdbKey, 200) && posInt(person.tmdbId) && usable(proxy))));
 
-export async function loadProfile(person, { meta, tmdbKey, signal, fetchJson } = {}) {
+export async function loadProfile(person, { meta, tmdbKey, proxy, signal, fetchJson } = {}) {
   if (person?.bio || person?.credits?.length) {
     const credits = (person.credits ?? []).filter((c) => !isCurrent(c, meta)).slice(0, MAX_CREDITS);
     return compact({ bio: person.bio, credits, photo: safeUrl(person.photo) ?? undefined });
   }
   const key = clean(tmdbKey, 200);
-  if (!hasProfile(person, { tmdbKey: key })) return null;
-  const cacheKey = `person|${person.tmdbId}|${meta?.id ?? ''}|${key}`;
+  if (!hasProfile(person, { tmdbKey: key, proxy })) return null;
+  const cacheKey = `person|${person.tmdbId}|${meta?.id ?? ''}|${key}|${proxyTag(proxy)}`;
   if (cache.has(cacheKey)) return cache.get(cacheKey);
-  const ctx = { tmdbKey: key, signal, fetchJson: fetchJson ?? defaultFetchJson };
+  const ctx = { tmdbKey: key, proxy, signal, fetchJson: fetchJson ?? defaultFetchJson };
   const data = await tmdbGet(`/person/${person.tmdbId}`, ctx, { append_to_response: 'combined_credits' }).catch(quiet('profile'));
   if (!data || signal?.aborted) return null;
   return remember(cacheKey, compact({
     bio: clean(data.biography, 2000),
-    credits: profileCredits(data.combined_credits?.cast, meta),
-    photo: tmdbImage(data.profile_path, 'w342'),
+    credits: profileCredits(data.combined_credits?.cast, meta).map((c) => (c.poster ? { ...c, poster: viaProxy(c.poster, proxy) } : c)),
+    photo: viaProxy(tmdbImage(data.profile_path, 'w342'), proxy),
   }));
 }

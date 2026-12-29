@@ -29,13 +29,23 @@ remote: arrow keys, OK, and Back are all you need.
 - **YouTube-TV-style player**:
   - **OK** → play/pause
   - **Left/Right** → seek −10s/+10s; repeated presses accelerate to 30s/60s/120s steps
-  - **Up/Down** → show the control row (Pause · Subtitles · Audio · Speed · Cast & more · Stats · Next episode)
+  - **Up/Down** → show the control row (Pause · Skip · Subtitles · Audio · Speed · Cast & more · Stats · Next episode)
   - **Cast & more** → for movies and episodes, the billed cast shows for a few seconds when a
     title starts and while you pause it, and the button opens a panel on the left with the cast,
     trivia, music and crew while the video keeps playing. It works from the names your add-ons
     already send; photos, roles, biographies and other credits need an optional TMDB key or an
     add-on that serves them (see [docs/cast-and-more.md](docs/cast-and-more.md)). Settings →
-    Cast & more turns it off or changes when it shows
+    Cast & more turns it off, changes when it shows, and can send the TMDB requests through
+    your own MediaFlow or AIOStreams proxy (Get from AIOStreams fills in the key and the proxy
+    from your AIOStreams account)
+  - **Skip intro / recap / credits** → while one of them plays, a Skip button appears bottom
+    right: **OK** skips for the first 8 seconds, after that OK is play/pause again and the
+    button waits in the control row (**Back** puts it away). On the credits of an episode that
+    has a next one it reads **Next episode**. It reads named chapters in the video file first;
+    for series with an IMDb id it also asks [IntroDB](https://introdb.app), sending only the
+    IMDb id, season and episode number. Settings → Skip intro and credits turns it off or
+    limits it to file chapters (see
+    [docs/watched-bars-and-skip-design.md](docs/watched-bars-and-skip-design.md))
   - **Stats** (or the remote's **Info** key) → *Stats for nerds*, a see-through panel over the
     video: resolution, codec, GPU or CPU decoding, dropped frames, connection speed against the
     stream's bitrate, buffer health, stalls, CPU/GPU load, whether it can play through without
@@ -70,7 +80,9 @@ remote: arrow keys, OK, and Back are all you need.
   disliked and ranks catalog titles you haven't seen. Pick a genre chip to see only that genre.
   Everything is worked out on the box. Guest has no For You.
 - **Makes room for other apps** — switching to another app pauses playback and closes the audio
-  device, so the app in front has the speakers, Dolby/DTS passthrough included.
+  device, so the app in front has the speakers, Dolby/DTS passthrough included. A program that
+  needs only the sound, such as a cast, can ask for the device too
+  ([docs/bigscreen-bridge.md](docs/bigscreen-bridge.md)).
 - **Subtitles** — embedded tracks plus subtitle addons (e.g. OpenSubtitles), with adjustable size.
 - **Search built for the remote** — the on-screen keyboard sits next to a **Top matches** list
   that updates as you type: press **Right** to move into it and **OK** to open a title, no need
@@ -79,6 +91,8 @@ remote: arrow keys, OK, and Back are all you need.
   to land in Search with it typed; **Backspace deletes**, and you can **paste** with Ctrl+V or
   the keyboard's Paste key — handy for long AIOStreams URLs.
 - **Series support** — season picker, episode list, auto "next episode" (binge groups auto-pick the same source).
+  Every episode you played keeps its own progress bar in the season list: full once you watched
+  it to the end (90 %, or into the credits), otherwise up to where you stopped.
 - **Home Assistant** — optional: shows what is playing in Home Assistant and lets it pause, play or stop (see below).
 - **Shows up as a media player** — desktop tools that speak MPRIS (the Plasma media controls, `playerctl`, Plasma Ambient) see what is playing and can pause, resume, seek and stop it.
 
@@ -110,10 +124,15 @@ This installs a small updater in `~/.local/bin` and a systemd user timer that ru
 day and ten minutes after start-up. It compares the installed version with the latest release,
 downloads the bundle for the box, checks it against the release's `SHA256SUMS` and installs
 it. Playback is not interrupted: the new version starts the next time the app is opened.
-Run `stremio-tv-update` to update right away, `journalctl --user -u stremio-tv-update` to see
-what it did, and the same script with `--remove` to turn it off. If the release checksum is
+To update right away, open **Settings → Update Stremio TV** in the app, or run
+`stremio-tv-update` on the box. If the newest release is already installed, the app offers to
+install it again; `stremio-tv-update --force` does the same from a terminal. The app only leaves
+a request in its own cache folder, which the updater watches: it gets no extra permission.
+`journalctl --user -u stremio-tv-update` shows what the updater did, and the install script with
+`--remove` turns it off. If the release checksum is
 unavailable or incorrect, the updater leaves the installed version in place and retries on
-the next timer run. Rerun the install command above to replace an older updater script.
+the next timer run. Rerun the install command above to replace an older updater script; one
+installed before the Settings row existed does not answer it.
 
 ## First start & AIOStreams
 

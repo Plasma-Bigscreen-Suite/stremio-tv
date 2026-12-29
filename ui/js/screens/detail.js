@@ -3,7 +3,7 @@
 
 import { el, toast, confirmModal, titleArt, factsRow, nextEpisodeLine, progressBar, formatTime } from '../ui.js';
 import { getMeta } from '../addons.js';
-import { Storage, Profiles } from '../storage.js';
+import { Storage, Profiles, watchedBar } from '../storage.js';
 import { playFlow, resumeFlow, resumesSavedStream, videoLabel } from '../streams.js';
 import { icon } from '../icons.js';
 import { backdropUrl, lazyBackground, preload, listedVideos, episodeStill } from '../art.js';
@@ -143,6 +143,8 @@ export async function render({ router, params }) {
       return `Season ${s}`;
     }
 
+    const watched = Storage.getWatched(meta.type, meta.id);
+
     function episodeCard(v) {
       const num = v.episode ?? v.number;
       const released = v.released ? new Date(v.released) : null;
@@ -150,7 +152,10 @@ export async function render({ router, params }) {
       const thumb = el('div', { class: 'episode-thumb' },
         num !== undefined ? el('span', { class: 'episode-num', text: `E${num}` }) : null);
       lazyBackground(thumb, v.thumbnail, episodeStill(meta, v), bg);
-      if (entry?.videoId === v.id && entry.duration) thumb.append(progressBar(entry.time / entry.duration));
+      // Every episode that was played has its bar. The library entry stands in
+      // for the one episode it knows when nothing else was recorded for it.
+      const bar = watchedBar(watched[v.id] || (entry?.videoId === v.id ? entry : null));
+      if (bar !== null) thumb.append(progressBar(bar));
       const date = released && !isNaN(released)
         ? released.toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' })
         : null;

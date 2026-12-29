@@ -18,20 +18,25 @@ browser-based UI tests.
 | --- | --- |
 | `mpvcontroller.*` | libmpv core: commands, options, observed properties → UI |
 | `mpvitem.*` | `MpvVideo` QML item: OpenGL render of the mpv frames |
-| `shellbridge.*` | `window.shell`: subtitle fetch, clipboard, quit, screensaver inhibit |
+| `videooutput.*` | decides per file where the video is drawn, the window or an HDR surface, and moves mpv's render context there |
+| `hdrsurface.*` | the HDR surface: a 10-bit BT.2020 PQ Wayland subsurface beneath the window, with its own render thread |
+| `mpvrenderer.h` | which of libmpv's two renderers a render context draws with |
+| `dynamicrange.*` | what a stream is (SDR, HDR10, HLG, Dolby Vision profile) and the luminances the HDR surface is described with |
+| `shellbridge.*` | `window.shell`: subtitle fetch, clipboard, quit, screensaver inhibit, update request |
 | `mpris.*` | MPRIS player on the session bus: state from the UI, position from libmpv, controls through the control hook's renderer path |
 | `homeassistant.*` | `shell.homeAssistant`: MQTT link to Home Assistant (libmosquitto), discovery, last will, commands |
 | `embedreferrer.*` | names the app to YouTube's embedded player (trailer previews), which refuses to play for a `file://` page |
 | `phonesetup.*` | the "Set up with phone" page on the LAN, its QR code and the mDNS lookup of Home Assistant |
 | `third_party/qrcodegen` | Nayuki's QR Code generator (MIT) |
+| `third_party/wayland-protocols` | the color-management and viewporter protocols (MIT) |
 | `bridge.js` | injected into the page; builds `window.shell` over QWebChannel |
 | `Main.qml` | window, video item, web view, persistent profile |
 
 ## Build & run from source (KDE neon / Debian / Ubuntu 24.10+)
 
 ```bash
-sudo apt install build-essential cmake ninja-build pkg-config libmpv-dev libmosquitto-dev \
-  qt6-base-dev qt6-declarative-dev qt6-webengine-dev qt6-webchannel-dev \
+sudo apt install build-essential cmake ninja-build pkg-config libmpv-dev libmosquitto-dev libwayland-dev \
+  qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-webengine-dev qt6-webchannel-dev \
   qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtwebengine \
   qml6-module-qtwebchannel qt6-wayland
 cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -64,7 +69,8 @@ Three levels, each run by `native/dev/run-tests.sh <level>` inside the dev conta
 - `component`: the other `native/tests/tst_*.cpp` programs, one class each against fake
   peers: the D-Bus endpoint on a private bus, the phone setup page over 127.0.0.1, the Home
   Assistant link against a real Mosquitto and a fake broker, the shell bridge with a fake
-  screensaver, and libmpv with `vo=null`.
+  screensaver, libmpv with `vo=null`, and the HDR surface on a small compositor inside the
+  test (`fakecompositor.h`).
 - `integration` (default): `test/integration/native.test.js` launches the real binary on
   headless Weston, attaches over Chromium's remote debugging protocol, and drives it with
   remote keys against the mock addon. It checks playback through mpv's own properties:
@@ -83,6 +89,33 @@ docker run --rm --shm-size=2g -v "$PWD":/src -w /src -e SHOTS=1 stremio-tv-nativ
 NATIVE_BIN=native/build/stremio-tv-native npm run test:integration
 ```
 
+## HDR video
+
+HDR10 and HLG streams are shown as HDR when *Settings → HDR video* is **Automatic** (default),
+the app runs on Wayland and the compositor offers `wp_color_manager_v1` with parametric BT.2020 PQ
+descriptions (KWin does; HDR has to be on for the display to get HDR). SDR streams, and
+everything where one of these is missing, are drawn in the window as before.
+
+- The window stays an SDR surface. The video is on a `wl_subsurface` beneath it, in the output's
+  own pixels and 10 bits per colour; the window is transparent where the page is.
+- mpv converts to BT.2020 PQ (HLG too, so there is one path to get right) up to the stream's
+  mastering peak or the display's, whichever is lower. The compositor is told that peak, so
+  highlights are compressed once.
+- libmpv has one render context at a time. A file starts in the window; once its first decoded
+  frame says HDR the context moves: video track off, contexts swapped, track back on, a seek to
+  where it was. This happens paused, before anything is shown, and costs a network stream one more
+  request.
+- If any step fails, the title plays in the window as SDR. *Stats* in the player shows the
+  output or the reason; the log has the same (`HDR surface: ...`).
+- Dolby Vision: profiles with an HDR10 or HLG picture underneath (7, 8) show that. Profiles 5
+  and 10 need their metadata applied, which only libmpv's `gpu-next` renderer does: the surface
+  is drawn with it for these two. Everything else, the window included, is drawn with `gpu`
+  (`mpvrenderer.h`); the two compress highlights differently. The output is ordinary PQ, not a
+  Dolby Vision signal to the TV.
+- The render API has `gpu-next` since client API 2.7, which no mpv release has yet: the Flatpak
+  pins a commit. On an older libmpv profiles 5 and 10 stay in the window. There their colours are
+  wrong, as they are with *HDR video* off or without HDR.
+
 ## Audio passthrough (Atmos/DTS) checklist
 
 1. *Settings → Audio output device*: pick the HDMI ALSA device (`alsa/hdmi:CARD=…`).
@@ -94,10 +127,15 @@ NATIVE_BIN=native/build/stremio-tv-native npm run test:integration
    mpv's real output format. The soundbar's display is the final word on Atmos.
 4. In passthrough, set the volume on the TV or soundbar; the app can't scale a bitstream.
 5. *Settings → Passthrough pause* picks what the receiver gets while a bitstream is paused or
-   buffering. **Close the audio** (default) closes the output so nothing can loop. **Dolby/DTS
+   buffering. **Close the audio** (default) closes the output when it goes through PipeWire or
+   PulseAudio, where an idle bitstream would loop its last moment. An ALSA device opened directly
+   (step 1) does not have that problem: it stays open, fed with silence. **Dolby/DTS
    pause signal** (experimental) sends IEC 61937 pause bursts so the receiver stays locked and
    resumes instantly. That needs `--audio-spdif-pause-bursts`, which our Flatpak's mpv is patched
    with (`packaging/flatpak/patches/`). A build against a stock libmpv doesn't show the setting.
+6. Whatever that setting says, the output is closed for another program: when the app loses the
+   focus, and when the control hook gets `pause` with `release_audio`
+   ([docs/bigscreen-bridge.md](../docs/bigscreen-bridge.md)). Resuming opens it again.
 
 ## Environment variables
 
@@ -106,6 +144,7 @@ NATIVE_BIN=native/build/stremio-tv-native npm run test:integration
 | `STREMIO_TV_WINDOWED=1` | don't force fullscreen |
 | `STREMIO_TV_UI=/path/index.html` | load a different UI build |
 | `STREMIO_TV_TEST=1` | enable the screenshot hook used by tests |
+| `STREMIO_TV_HDR_UNTAGGED=1` | with `STREMIO_TV_TEST=1`: use the HDR surface on a compositor without colour management (wrong colours; the tests' compositor has none) |
 | `STREMIO_TV_MPV_LOG=v` | more mpv logging (`v`, `debug`, `trace`); default `warn` |
 | `STREMIO_TV_MPV_OPTIONS="hwdec=no"` | extra mpv options, comma-separated, applied after the defaults |
 | `QTWEBENGINE_REMOTE_DEBUGGING=127.0.0.1:9222` | inspect the UI from Chrome's `chrome://inspect` |

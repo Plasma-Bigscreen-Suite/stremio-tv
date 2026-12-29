@@ -12,7 +12,8 @@ Window {
     visibility: shell.windowed ? Window.Windowed : Window.FullScreen
     width: 1280
     height: 720
-    color: "black"
+    // HDR video is on a surface beneath the window: let it through.
+    color: videoOutput.hdrActive ? "transparent" : "black"
     title: "Stremio TV"
 
     // Kiosk-style: if something drops us out of fullscreen, go back.
@@ -26,6 +27,7 @@ Window {
     ShellBridge {
         id: shell
         WebChannel.id: "native"
+        videoDiagnostics: videoOutput.diagnostics
     }
 
     MpvController {
@@ -41,6 +43,7 @@ Window {
     BridgeControl {
         id: appControl
         WebChannel.id: "bridgeControl"
+        player: mpv
         onFocusRequested: {
             if (window.visibility === Window.Minimized) window.showFullScreen()
             window.raise()
@@ -56,8 +59,19 @@ Window {
     }
 
     MpvVideo {
+        id: video
         anchors.fill: parent
         controller: mpv
+        visible: !videoOutput.hdrActive
+    }
+
+    // Moves HDR streams from MpvVideo to an HDR surface where the desktop has them.
+    VideoOutput {
+        id: videoOutput
+        controller: mpv
+        item: video
+        window: window
+        mode: shell.hdrMode
     }
 
     WebEngineProfile {

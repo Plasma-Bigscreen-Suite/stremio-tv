@@ -1,4 +1,5 @@
 #include "mpvitem.h"
+#include "mpvrenderer.h"
 #include <QDebug>
 #include <QGuiApplication>
 #include <QMetaObject>
@@ -32,15 +33,21 @@ void onUpdate(void *ctx) {
 class MpvRenderer final : public QQuickFramebufferObject::Renderer {
 public:
     ~MpvRenderer() override {
-        if (context_) {
-            mpv_render_context_set_update_callback(context_, nullptr, nullptr);
-            mpv_render_context_free(context_);
-        }
+        freeContext();
     }
 
     // Runs on the render thread while the GUI thread is blocked.
     void synchronize(QQuickFramebufferObject *item) override {
-        if (!core_) core_ = static_cast<MpvItem *>(item)->core();
+        auto *video = static_cast<MpvItem *>(item);
+        if (!core_) core_ = video->core();
+        mode_ = video->mode();
+        if (mode_ == MpvItem::Mode::Release) {
+            if (context_) {
+                freeContext();
+                QQuickOpenGLUtils::resetOpenGLState();
+            }
+            QMetaObject::invokeMethod(video, &MpvItem::contextReleased, Qt::QueuedConnection);
+        }
     }
 
     QOpenGLFramebufferObject *createFramebufferObject(const QSize &size) override {
@@ -48,6 +55,10 @@ public:
     }
 
     void render() override {
+        if (mode_ == MpvItem::Mode::Release) {
+            clear();
+            return;
+        }
         if (failed_ || !core_ || !core_->handle) return;
         if (!context_) {
             auto *glContext = QOpenGLContext::currentContext();
@@ -59,6 +70,8 @@ public:
             std::vector<mpv_render_param> params = {
                 { MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_OPENGL) },
                 { MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &gl },
+                // libmpv defaults to gpu-next where it has it. The picture stays as it is.
+                { kMpvRenderer, const_cast<char *>("gpu") },
             };
             // mpv's render API wants the window system's display for hardware
             // decoding interop (VAAPI frames handed straight to GL).
@@ -80,6 +93,12 @@ public:
                 // GCOVR_EXCL_STOP
             }
             mpv_render_context_set_update_callback(context_, onUpdate, core_.get());
+            std::lock_guard<std::mutex> lock(core_->mutex);
+            if (core_->item) QMetaObject::invokeMethod(core_->item, &MpvItem::contextReady, Qt::QueuedConnection);
+        }
+        if (mode_ == MpvItem::Mode::Hold) {
+            clear();
+            return;
         }
         QOpenGLFramebufferObject *fbo = framebufferObject();
         mpv_opengl_fbo target = { static_cast<int>(fbo->handle()), fbo->width(), fbo->height(), 0 };
@@ -94,7 +113,23 @@ public:
     }
 
 private:
+    void freeContext() {
+        if (!context_) return;
+        mpv_render_context_set_update_callback(context_, nullptr, nullptr);
+        mpv_render_context_free(context_);
+        context_ = nullptr;
+    }
+
+    // Nothing of this item: the window's own colour, or the HDR surface beneath it.
+    void clear() {
+        auto *f = QOpenGLContext::currentContext()->functions();
+        f->glClearColor(0, 0, 0, 0);
+        f->glClear(GL_COLOR_BUFFER_BIT);
+        QQuickOpenGLUtils::resetOpenGLState();
+    }
+
     std::shared_ptr<MpvCore> core_;
+    MpvItem::Mode mode_ = MpvItem::Mode::Draw;
     mpv_render_context *context_ = nullptr;
     bool failed_ = false;
 };
@@ -123,6 +158,12 @@ void MpvItem::setController(MpvController *controller) {
         core_->item = this;
     }
     emit controllerChanged();
+    update();
+}
+
+void MpvItem::setMode(Mode mode) {
+    if (mode_ == mode) return;
+    mode_ = mode;
     update();
 }
 

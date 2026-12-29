@@ -11,6 +11,7 @@ const char *const kObserved[] = {
     "pause", "time-pos", "duration", "demuxer-cache-time", "paused-for-cache",
     "seeking", "eof-reached", "speed", "track-list", "audio-codec-name",
     "audio-out-params", "current-ao", "idle-active",
+    "chapter-list", // the Skip button reads intros and credits from named chapters
 };
 // High-frequency properties: forwarded at most every 250 ms.
 const QSet<QString> kThrottled = { "time-pos", "demuxer-cache-time" };
@@ -27,6 +28,9 @@ const QSet<QString> kSettable = {
     "sub-margin-y", "sub-align-x", "sub-margin-x",
     "audio-device", "audio-spdif", "audio-spdif-pause-bursts",
 };
+
+// The reply that says the held pause is over.
+constexpr quint64 kPauseReply = 1;
 
 void wakeup(void *ctx) {
     auto *core = static_cast<MpvCore *>(ctx);
@@ -176,6 +180,12 @@ void MpvController::setOption(const QString &name, const QVariant &value) {
         qWarning().noquote() << "Refusing to set mpv property" << name;
         return;
     }
+    if (name == QLatin1String("pause") && pauseHold_ != PauseHold::None) {
+        wantedPause_ = value.toBool();
+        if (pauseHold_ == PauseHold::LettingGo) setPause(wantedPause_, 0);
+        else emit propertyChanged(name, wantedPause_);
+        return;
+    }
     const QByteArray key = name.toUtf8();
     switch (value.typeId()) {
     case QMetaType::Bool: {
@@ -202,6 +212,23 @@ void MpvController::setOption(const QString &name, const QVariant &value) {
     }
 }
 
+void MpvController::setPause(bool pause, quint64 reply) {
+    int flag = pause ? 1 : 0;
+    mpv_set_property_async(core_->handle, reply, "pause", MPV_FORMAT_FLAG, &flag);
+}
+
+void MpvController::holdPause(bool hold) {
+    if (!available()) return;
+    if (hold) {
+        if (pauseHold_ == PauseHold::None) wantedPause_ = getProperty(QStringLiteral("pause")).toBool();
+        pauseHold_ = PauseHold::Held;
+        setPause(true, 0);
+    } else if (pauseHold_ == PauseHold::Held) {
+        pauseHold_ = PauseHold::LettingGo;
+        setPause(wantedPause_, kPauseReply);
+    }
+}
+
 QVariant MpvController::getProperty(const QString &name) const {
     if (!available()) return {};
     mpv_node node;
@@ -225,6 +252,7 @@ QVariantMap MpvController::getProperties(const QStringList &names) const {
 }
 
 void MpvController::handlePropertyChange(const QString &name, const QVariant &value) {
+    if (name == QLatin1String("pause") && pauseHold_ != PauseHold::None) return;
     if (kThrottled.contains(name)) {
         throttled_.insert(name, value);
         return;
@@ -246,6 +274,7 @@ void MpvController::processEvents() {
     while (true) {
         mpv_event *event = mpv_wait_event(core_->handle, 0);
         if (event->event_id == MPV_EVENT_NONE) break;
+        if (observer_) observer_(*event);
         switch (event->event_id) {
         case MPV_EVENT_PROPERTY_CHANGE: {
             auto *prop = static_cast<mpv_event_property *>(event->data);
@@ -270,6 +299,13 @@ void MpvController::processEvents() {
                               << "hwdec" << getProperty(QStringLiteral("hwdec-current")).toString();
             break;
         }
+        case MPV_EVENT_SET_PROPERTY_REPLY:
+            // mpv reports the property's changes only after this.
+            if (event->reply_userdata == kPauseReply && pauseHold_ == PauseHold::LettingGo) {
+                pauseHold_ = PauseHold::None;
+                handlePropertyChange(QStringLiteral("pause"), wantedPause_);
+            }
+            break;
         case MPV_EVENT_END_FILE: {
             auto *end = static_cast<mpv_event_end_file *>(event->data);
             const QString error = end->reason == MPV_END_FILE_REASON_ERROR

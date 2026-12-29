@@ -1,5 +1,6 @@
 // MpvController with a real libmpv that outputs nothing (vo=null, ao=null), and MpvItem
-// following its controller. The sample is test/lib/sample.webm.
+// following its controller. The samples are test/lib/sample.webm and sample-ac3.mka (a tone in
+// Dolby Digital, for passthrough).
 #include "mpvcontroller.h"
 #include "mpvitem.h"
 #include "support.h"
@@ -92,6 +93,41 @@ private slots:
         QVERIFY(end.error.isEmpty());
         QVERIFY(hasProperty(changed, QStringLiteral("time-pos")));
         QVERIFY(hasProperty(changed, QStringLiteral("eof-reached")) || hasProperty(changed, QStringLiteral("idle-active")));
+    }
+
+    // What the page does for release_audio, on the real thing: a paused player keeps its output
+    // open, letting go of the audio track closes it, decoded or passed through, and taking the
+    // track back opens it again.
+    void audioOutputClosesWhilePaused_data() {
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<QString>("spdif");
+        QTest::addColumn<bool>("passthrough");
+        QTest::newRow("decoded") << kSample << QString() << false;
+        QTest::newRow("passthrough") << QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-ac3.mka") << QStringLiteral("ac3,eac3,dts") << true;
+    }
+    void audioOutputClosesWhilePaused() {
+        QFETCH(QString, file);
+        QFETCH(QString, spdif);
+        QFETCH(bool, passthrough);
+        MpvController mpv;
+        QVERIFY(!mpv.audioOpen());
+        mpv.setOption(QStringLiteral("audio-spdif"), spdif);
+        mpv.command({QStringLiteral("loadfile"), file});
+        QVERIFY(support::waitFor([&] { return mpv.audioOpen(); }));
+        const auto format = mpv.getProperty(QStringLiteral("audio-out-params")).toMap().value(QStringLiteral("format")).toString();
+        QCOMPARE(format.startsWith(QStringLiteral("spdif-")), passthrough);
+        mpv.setOption(QStringLiteral("pause"), true);
+        QVERIFY(support::waitFor([&] { return mpv.getProperty(QStringLiteral("pause")).toBool(); }));
+        QTest::qWait(300);
+        QVERIFY(mpv.audioOpen());
+        mpv.setOption(QStringLiteral("aid"), QStringLiteral("no"));
+        QVERIFY(support::waitFor([&] { return !mpv.audioOpen(); }));
+        QTest::qWait(300);
+        QVERIFY(!mpv.audioOpen());
+        mpv.setOption(QStringLiteral("pause"), false);
+        mpv.setOption(QStringLiteral("aid"), QStringLiteral("1"));
+        QVERIFY(support::waitFor([&] { return mpv.audioOpen(); }));
+        QCOMPARE(mpv.getProperty(QStringLiteral("audio-out-params")).toMap().value(QStringLiteral("format")).toString(), format);
     }
 
     void endReasons() {

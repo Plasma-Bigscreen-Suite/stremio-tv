@@ -73,7 +73,8 @@ test bus of the Docker end-to-end test; on an installed Flatpak see "Checking by
   it falls back to the published position.
 - Every control goes through the control hook's renderer command path (`BridgeControl`, then
   `ui/js/bridgecontrol.js`, then the player's command handler), so the player's own pause and
-  audio-release logic decides. A control that arrives while another command is still running,
+  audio-release logic decides: `Pause` may keep the sound output open (the control hook's
+  `release_audio` closes it). A control that arrives while another command is still running,
   or while the UI is not ready, is dropped; MPRIS methods have no result to report it in.
 
 ## Losing focus

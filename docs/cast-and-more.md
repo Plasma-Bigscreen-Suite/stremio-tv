@@ -52,6 +52,48 @@ IMDb id and TMDB id only, never by searching for a name. Images are loaded from
 small bounded cache) and nothing from TMDB is written to disk, which stays within TMDB's
 six-month cache limit.
 
+### Sending the TMDB requests through a proxy (optional)
+
+By default the device asks TMDB itself, so TMDB sees the device's IP address. Settings > Cast &
+more > Send TMDB requests can route every TMDB lookup and every TMDB image through a proxy you
+run, so TMDB sees the proxy's address instead:
+
+| Choice | Needs | A request becomes |
+| --- | --- | --- |
+| MediaFlow proxy | its address and its `API_PASSWORD` | `{address}/proxy/stream?d={TMDB URL}&api_password={password}` (a v4 token rides along as `h_authorization`) |
+| AIOStreams proxy | the server's address, and a user and password from its `AIOSTREAMS_AUTH` setting | `{address}/api/v1/proxy/u.{base64url sign-in}.{base64url request}` |
+
+- A proxy that is picked but missing a part is never bypassed: until it is complete, nothing is
+  asked of TMDB at all (add-on data still shows).
+- If the proxy is down or rejects the password, the lookups fail quietly, as they do when TMDB
+  is unreachable; the app does not fall back to asking TMDB directly.
+- The proxy password is kept in the app's settings on the device and is part of each address
+  sent to the proxy, photos included. Use `https` for a proxy that is not on your own network.
+- Only requests the app makes to TMDB are proxied. Requests to add-ons, and image addresses an
+  add-on sends, are not.
+
+### Filling both in from an AIOStreams account
+
+Settings > Cast & more > Get from AIOStreams fills in the TMDB key and the proxy in one step,
+for people who already keep both in their AIOStreams configuration. The account is the one
+named by an installed AIOStreams add-on (`.../stremio/{uuid}/.../manifest.json`). The app asks
+for that configuration's password, sends `GET {server}/api/v1/user` with the account id and
+password as Basic auth, and takes from the answer:
+
+- `tmdbApiKey`, else `tmdbAccessToken`, as the TMDB key;
+- `proxy`, when enabled: the built-in proxy (`id: builtin`, credentials `user:password`) becomes
+  the AIOStreams proxy at that server, and a MediaFlow proxy (`id: mediaflow`) becomes the
+  MediaFlow proxy at its public address. Other proxies are left alone.
+
+The password is used for that one request and is not stored. The password inside the add-on
+address cannot be used instead: the server refuses its encrypted form here. The account API
+sends no CORS headers, so the request is made by the shell (`window.shell.proxyFetch` with
+`headers`), not by the page. The code lives in `ui/js/aioimport.js`.
+
+The address shapes come from each project's source (`mediaflow_proxy/routes/proxy.py` and
+`main.py`; AIOStreams `packages/server/src/routes/api/proxy.ts` and
+`packages/core/src/proxy/token.ts`). The code lives in `ui/js/castproxy.js`.
+
 ### Attribution
 
 TMDB requires this notice wherever its data is used; the UI shows it next to the TMDB key setting
@@ -84,7 +126,8 @@ check them before relying on this.
   where the id is the title or episode id (the same id the add-on already receives for streams
   and subtitles).
 - TMDB, when a key is set, receives the requests in the table above and the IP address of the
-  device, like any web request.
+  device, like any web request. With a proxy set (see above) it receives the proxy's address
+  instead, and the proxy receives the requests.
 - The stream URL, the file name, audio and video frames are never sent anywhere. No requests are
   made on playback clock ticks. With the feature switched off, or with no `castinfo` add-on and
   no key, no request is made at all.

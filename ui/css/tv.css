@@ -1001,6 +1001,38 @@ html.native-video-playing #screens { visibility: hidden; }
 .stats-value { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .stats-graph { display: block; width: 240px; height: 34px; margin: 2px 0 4px; background: rgba(255, 255, 255, .06); }
 
+/* ---- Skip intro / recap / credits ---- */
+/* Over the picture, bottom right, clear of the seek line. While it holds OK
+   it wears the focus fill; afterwards it steps back but stays readable. */
+.skip-button {
+  position: absolute;
+  right: var(--safe-x);
+  bottom: calc(var(--safe-y) + 150px);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-radius: 14px;
+  border: 2px solid rgba(255, 255, 255, .55);
+  background: rgba(10, 11, 16, .72);
+  color: var(--text);
+  font-size: 26px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background .2s, color .2s, transform .2s var(--ease);
+}
+.skip-button.hidden { display: none; }
+.skip-button .skip-icon { display: flex; font-size: 26px; }
+.skip-button.holds-ok {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--on-focus);
+  transform: scale(1.06);
+  box-shadow: 0 0 0 4px var(--accent-glow);
+}
+/* The seek line needs the room while scrubbing. */
+#player-root.show-seek .skip-button { bottom: calc(var(--safe-y) + 210px); }
+
 /* ---- Cast & more ---- */
 /* Preview: the first billed actors, floating over the picture on a backing
    that fades out toward mid-screen. Never takes focus or input. */

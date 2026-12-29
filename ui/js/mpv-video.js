@@ -27,6 +27,26 @@ export function applyAudioOutput(mpv, settings) {
   mpv.set('audio-spdif-pause-bursts', settings.passthroughPause === 'bursts');
 }
 
+// Settings → HDR video. Counts from the next file the shell opens.
+export const HDR_MODES = [
+  { label: 'Automatic', value: 'auto' },
+  { label: 'Off', value: 'off' },
+];
+export function applyHdrMode(settings) {
+  window.shell.setHdrMode?.(settings.hdrMode);
+}
+
+// The dynamic range, for the stats panel's resolution line: what the stream has and how it is
+// shown. `d` is shell.videoDiagnostics(); a shell without it leaves mpv's transfer function.
+export function rangeLabel(d, gamma) {
+  if (!d?.range) return /pq|hlg/i.test(gamma || '') ? ' HDR' : '';
+  if (d.range === 'SDR') return '';
+  if (d.path !== 'hdr-surface') return ` ${d.range} as SDR${d.fallback ? ` (${d.fallback})` : ''}`;
+  const s = d.surface || {};
+  const levels = [s.maxLuminance && `${s.maxLuminance} nits`, s.maxCll && `CLL ${s.maxCll}`].filter(Boolean).join(', ');
+  return ` ${d.range} as HDR (${[s.depth && `${s.depth}-bit`, s.transfer === 'pq' ? 'PQ' : '', s.primaries, levels].filter(Boolean).join(' ')})`;
+}
+
 // Passthrough through a sound server (PipeWire, Pulse) loops the last
 // fraction of a second when the bitstream stops: the stream stays linked
 // with nothing to send, and the HDMI sink can't fill an IEC 61937 stream with
@@ -34,8 +54,13 @@ export function applyAudioOutput(mpv, settings) {
 // closes the output just like stopping does, and taken back on resume.
 // The receiver needs a moment to relock afterwards, so a buffering stall only
 // lets go once it has lasted a while; a pause lets go at once.
+// A device opened directly (ALSA) has no such loop: mpv keeps it fed with
+// silence (audio-stream-silence), and it stays open through a plain pause.
 const RELEASE_AOS = new Set(['pipewire', 'pulse']);
 const STALL_RELEASE_MS = 2000;
+// How long releaseAudio waits for mpv to close the output, and how often it looks.
+const RELEASE_WAIT_MS = 2500;
+const RELEASE_POLL_MS = 50;
 
 // mpv's own subtitle placement, read once before the app first moves it and
 // put back whenever nothing is drawn over the picture.
@@ -57,6 +82,7 @@ export class MpvVideo extends EventTarget {
     this.duration = NaN;
     this.error = null;
     this.tracks = [];
+    this.chapters = [];     // mpv `chapter-list`: [{ title, time }]
     this.audioOut = null;   // mpv `audio-out-params`
     this.currentAo = '';
     this._time = 0;
@@ -75,7 +101,7 @@ export class MpvVideo extends EventTarget {
     this.pauseBursts = false;
     this._longStall = false;    // buffering for more than STALL_RELEASE_MS
     this._stallTimer = null;
-    this._background = false;   // another app is in front: it gets the device
+    this._letGo = false;        // another app gets the device, until play()
     this._unsubscribe = [
       this.mpv.onProperty((name, value) => this._onProperty(name, value)),
       this.mpv.onFileLoaded(() => this._onFileLoaded()),
@@ -94,6 +120,7 @@ export class MpvVideo extends EventTarget {
     this.ended = false;
     this.error = null;
     this.duration = NaN;
+    this.chapters = [];
     this._time = 0;
     this._cacheEnd = 0;
     this.stalls = { count: 0, seconds: 0 };
@@ -102,7 +129,7 @@ export class MpvVideo extends EventTarget {
     this._cachePaused = false;
     this._releasedAid = null;
     this._longStall = false;
-    this._background = false;
+    this._letGo = false;
     clearTimeout(this._stallTimer);
     // Track choices and speed are global in mpv; reset them per file.
     this.mpv.set('aid', 'auto');
@@ -128,16 +155,23 @@ export class MpvVideo extends EventTarget {
     return { length: end > 0 ? 1 : 0, start: () => 0, end: () => end };
   }
 
+  // The audio track follows what was asked here, not mpv's `pause` property:
+  // mpv carries requests out in order, while its report of an earlier one can
+  // still arrive after a later one was made.
   play() {
     this.paused = false;
-    this._background = false;
+    this._userPaused = false;
+    this._letGo = false;
     this.mpv.set('pause', false);
+    this._updateAudioRelease();
     return Promise.resolve();
   }
 
   pause() {
     this.paused = true;
+    this._userPaused = true;
     this.mpv.set('pause', true);
+    this._updateAudioRelease();
   }
 
   destroy() {
@@ -170,15 +204,36 @@ export class MpvVideo extends EventTarget {
   // resume like any other release.
   releaseAudioForBackground() {
     if (!this._src || !this.paused) return;
-    this._background = true;
+    this._letGo = true;
     this._updateAudioRelease();
+  }
+
+  // Asked to give the device up (the control hook's `release_audio`): pauses,
+  // closes the output like releaseAudioForBackground, and waits a bounded time
+  // until mpv has none. Resolves to { audio_open }: false once it is closed,
+  // where it stays until play(); true when it did not close in time or
+  // playback was resumed meanwhile. Resolves to false when the player went away.
+  async releaseAudio(timeout = RELEASE_WAIT_MS) {
+    if (!this._userPaused) this.pause();
+    this._letGo = true;
+    this._updateAudioRelease();
+    const deadline = performance.now() + timeout;
+    for (;;) {
+      const open = !!(await this.mpv.get('current-ao'));
+      if (!this._src) return false;
+      if (!this._letGo) return { audio_open: true };
+      // A file still loading has yet to open its output: see it loaded first.
+      if (!open && (this._releasedAid !== null || this._loaded)) return { audio_open: false };
+      if (performance.now() >= deadline) return { audio_open: open };
+      await new Promise((resolve) => setTimeout(resolve, RELEASE_POLL_MS));
+    }
   }
 
   _updateAudioRelease() {
     const halted = this._userPaused || this._longStall;
     if (halted && this._releasedAid === null) {
       const p = this.audioOut;
-      const forOtherApp = this._background && this._userPaused;
+      const forOtherApp = this._letGo && this._userPaused;
       if (!forOtherApp) {
         if (this.pauseBursts) return;
         if (!p || !String(p.format || '').startsWith('spdif-') || !RELEASE_AOS.has(this.currentAo)) return;
@@ -190,6 +245,8 @@ export class MpvVideo extends EventTarget {
     } else if (!halted && this._releasedAid !== null) {
       const aid = this._releasedAid;
       this._releasedAid = null;
+      // Selected from here on, so that a pause before mpv reports it can let go again.
+      this.tracks = this.tracks.map((t) => (t.type === 'audio' ? { ...t, selected: String(t.id) === aid } : t));
       this.mpv.set('aid', aid);
     }
   }
@@ -219,9 +276,6 @@ export class MpvVideo extends EventTarget {
     switch (name) {
       case 'pause':
         this.paused = !!value;
-        this._userPaused = !!value;
-        if (!value) this._background = false;
-        this._updateAudioRelease();
         this._emit(value ? 'pause' : 'play');
         if (!value && this._loaded && !this._buffering) this._emit('playing');
         break;
@@ -264,6 +318,12 @@ export class MpvVideo extends EventTarget {
         break;
       case 'track-list':
         this.tracks = Array.isArray(value) ? value : [];
+        // Let go before the file had its tracks: now there is one to let go of.
+        if (this._letGo) this._updateAudioRelease();
+        break;
+      case 'chapter-list':
+        this.chapters = Array.isArray(value) ? value : [];
+        this._emit('chapterschange');
         break;
       case 'audio-out-params':
         // Keep showing the real output while it's let go for a pause.

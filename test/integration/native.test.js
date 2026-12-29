@@ -10,6 +10,7 @@
 // With mosquitto installed (the dev container), also tests the Home Assistant
 // MQTT link against a real broker.
 
+const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const { spawn, execFile } = require('child_process');
@@ -73,6 +74,10 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     env: {
       ...process.env,
       STREMIO_TV_TEST: '1',
+      // No updater runs here: give up on an unanswered update request quickly.
+      STREMIO_TV_UPDATE_ACK_MS: '1500',
+      // The compositor here has no colour management: do everything else an HDR title needs.
+      STREMIO_TV_HDR_UNTAGGED: '1',
       QTWEBENGINE_REMOTE_DEBUGGING: `127.0.0.1:${CDP_PORT}`,
       // A container's /dev/shm is 64 MB. Chromium keeps its shared memory there (compositor
       // frames, and a 2 MB pipe per file:// load), and a page reload ran it out: module loads
@@ -421,7 +426,54 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     localStorage.setItem('stv.library', JSON.stringify(lib));
   }, mockAddon.CAST.metas.movie.id);
 
-  // ---- A held Back closes the full-screen trailer and goes no further ----
+  // ---- Cast & more through a proxy: the real web engine asks the stand-in proxy for the
+  // TMDB lookups and the photos, and draws a photo that came through it ----
+  await fetch(`${mockAddon.BASE}/__requests/reset`);
+  await page.evaluate(([base, password]) => window.stremioTV.Storage.setSettings({
+    castTmdbKey: '0123456789abcdef0123456789abcdef', castProxy: 'mediaflow', castProxyUrl: base, castProxyPassword: password,
+  }), [mockAddon.BASE, mockAddon.PROXY_PASSWORD]);
+  await page.evaluate(async ([meta, url]) => {
+    (await import('./js/player.js')).openPlayer({ url, meta, streamTitle: 'Sample stream' });
+  }, [mockAddon.PROXY_FILM, `${mockAddon.BASE}/sample.webm`]);
+  await check('proxy: mpv plays the title', !!await waitFor(async () => (await mpvGet('time-pos')) > 0.2, { timeout: 20000 }));
+  const proxiedPhoto = await waitFor(() => page.evaluate((base) => {
+    const imgs = [...document.querySelectorAll('#player-root .cast-preview .cp-photo img')];
+    return imgs.length === 2 && imgs.every((i) => i.src.startsWith(`${base}/proxy/stream?`)) && imgs.some((i) => i.naturalWidth > 0);
+  }, mockAddon.BASE), { timeout: 10000 });
+  await check('proxy: the cast photos come through the proxy and are drawn', !!proxiedPhoto,
+    await page.evaluate(() => [...document.querySelectorAll('#player-root .cast-preview .cp-photo img')].map((i) => i.src.slice(0, 60)).join(' | ')));
+  const proxied = (await (await fetch(`${mockAddon.BASE}/__requests`)).json()).proxied;
+  await check('proxy: the proxy was asked for the TMDB lookups and a photo',
+    proxied.some((u) => u.startsWith('https://api.themoviedb.org/3/find/tt0000603?'))
+    && proxied.includes('https://api.themoviedb.org/3/movie/603/credits?api_key=0123456789abcdef0123456789abcdef')
+    && proxied.includes('https://image.tmdb.org/t/p/w185/ada.jpg'), proxied.join(' | '));
+  await shot('13-cast-through-proxy');
+  await key('Escape');
+  await page.waitForTimeout(500);
+  if (!(await playerClass('hidden'))) { await key('Escape'); await page.waitForTimeout(500); }
+  await check('proxy: Back leaves the player', await playerClass('hidden'));
+  await page.evaluate((id) => {
+    window.stremioTV.Storage.setSettings({ castTmdbKey: '', castProxy: 'off', castProxyUrl: '', castProxyPassword: '' });
+    const lib = JSON.parse(localStorage.getItem('stv.library') || '{}');
+    delete lib[`movie:${id}`];
+    localStorage.setItem('stv.library', JSON.stringify(lib));
+  }, mockAddon.PROXY_FILM.id);
+
+  // ---- Get from AIOStreams: the shell carries the sign-in header to an account API that
+  // answers no cross-origin request (the stand-in sends no CORS headers, like the real one) ----
+  const imported = await page.evaluate(async ([base, account]) => {
+    const { importCastSettings } = await import('./js/aioimport.js');
+    const out = {};
+    try { out.wrong = (await importCastSettings({ base, uuid: account.uuid, password: 'not-the-password' })) && 'accepted'; } catch (e) { out.wrong = e.code; }
+    try { out.got = await importCastSettings({ base, uuid: account.uuid, password: account.password }); } catch (e) { out.failed = e.code; }
+    return out;
+  }, [mockAddon.BASE, mockAddon.AIO_ACCOUNT]);
+  await check('aiostreams: a wrong account password is refused', imported.wrong === 'password', String(imported.wrong));
+  await check('aiostreams: the account settings arrive through the shell',
+    imported.got?.patch.castTmdbKey === mockAddon.AIO_SETTINGS.tmdbApiKey && imported.got.proxy === 'aiostreams'
+    && imported.got.patch.castProxyUrl === mockAddon.BASE && imported.got.patch.castProxyUser === 'mock-admin',
+    imported.failed || JSON.stringify(imported.got?.proxy));
+
   // DevTools answers the trailer host with a stand-in for YouTube's player that reports
   // "playing"; previews stay off meanwhile so only the Trailer button plays.
   const previews = await page.evaluate(() => window.stremioTV.Storage.getSettings().trailerPreviews);
@@ -454,6 +506,9 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   page.off('Fetch.requestPaused', answerTrailer);
   await page.evaluate((v) => window.stremioTV.Storage.setSettings({ trailerPreviews: v }), previews);
 
+  // ---- HDR titles leave the window for a surface beneath it; the page stays on top ----
+  await hdrChecks();
+
   // ---- Settings: native audio options ----
   await page.evaluate(() => document.querySelector('[data-screen="settings"]').focus());
   await key('Enter');
@@ -461,10 +516,44 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   const settingsText = await page.text('.screen:not(.hidden)');
   await check('settings has audio output device', settingsText.includes('Audio output device'));
   await check('settings has surround passthrough', settingsText.includes('Surround passthrough'));
+  await check('settings has HDR video, automatic', /HDR video\s*Automatic\./.test(settingsText));
   await shot('06-settings');
 
   // ---- Clipboard bridge ----
   await check('readClipboard works over the bridge', typeof (await page.evaluate(() => window.shell.readClipboard())) === 'string');
+
+  // ---- Settings → Update Stremio TV: the request file the box's updater watches ----
+  {
+    const cache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
+    const request = path.join(cache, 'stremio-tv-update.request');
+    const status = path.join(cache, 'stremio-tv-update.status');
+    await check('the shell reports its version', /^\d+\.\d+/.test(await page.evaluate(() => window.shell.version)));
+    const unanswered = await page.evaluate(() => window.shell.update(false));
+    await check('with no updater on the box an update request is withdrawn',
+      unanswered.state === 'unavailable' && !fs.existsSync(request), JSON.stringify(unanswered));
+
+    // The updater, played here: take the request, answer with a new version.
+    await page.evaluate(() => {
+      document.getElementById('toast-root').innerHTML = '';
+      window.__focusBeforeUpdate = document.activeElement;
+      document.querySelector('.screen:not(.hidden) [data-setting="update"]').focus();
+    });
+    await key('Enter');
+    let asked = '';
+    for (let i = 0; i < 50 && !asked; i++) {
+      await page.waitForTimeout(100);
+      if (fs.existsSync(request)) asked = fs.readFileSync(request, 'utf8');
+    }
+    await check('OK on Update Stremio TV leaves a request for the updater', asked === 'check\n', JSON.stringify(asked));
+    fs.rmSync(request, { force: true });
+    fs.writeFileSync(status, 'installed 99.0.0\n');
+    await page.waitForFunction(() => !!document.querySelector('#toast-root .toast'), undefined, { timeout: 5000 }).catch(() => {});
+    const said = await page.evaluate(() => [...document.querySelectorAll('#toast-root .toast')].map((t) => t.textContent).join(' | '));
+    await check('the updater\'s answer reaches the screen', said.startsWith('Stremio TV 99.0.0 is installed.'), said);
+    fs.rmSync(status, { force: true });
+    // Back to where the remote was, for the checks that walk down from there.
+    await page.evaluate(() => { window.__focusBeforeUpdate.focus(); delete window.__focusBeforeUpdate; });
+  }
 
   // ---- Subtitle proxy fetch ----
   const fetched = await page.evaluate((u) => window.shell.proxyFetch(u), `${mockAddon.BASE}/sample.srt`);
@@ -516,6 +605,45 @@ flow('native shell end to end', async ({ check, cleanup }) => {
   await nativeBridgeChecks();
   await require('../lib/mpris-checks.js').mprisChecks({ page, key, mpvGet, check, waitFor, appExited: () => appExited });
 
+  // ---- Skip button and watched bars on real libmpv: a file with named chapters
+  // (Intro 0-10 s, Part 1, Credits 22-30 s). The episode has no IMDb id, so nothing is
+  // looked up online: the chapters are all the button has. ----
+  await page.evaluate(() => localStorage.removeItem('stv.watched'));
+  await page.evaluate(async (url) => {
+    (await import('./js/player.js')).openPlayer({
+      url, meta: { type: 'series', id: 'mock:series1', name: 'Mock Series' }, videoId: 'mock:series1:1:1', videoLabel: 'S01E01',
+    });
+  }, `${mockAddon.BASE}/sample-chapters.webm`);
+  await check('skip: mpv plays the file with chapters', !!await waitFor(async () => (await mpvGet('time-pos')) > 0.2, { timeout: 20000 }));
+  const chapterTitles = ((await mpvGet('chapter-list')) || []).map((c) => c.title);
+  await check('skip: mpv reports the file\'s chapters', chapterTitles.join() === 'Intro,Part 1,Credits', chapterTitles.join());
+  const skipButton = () => page.evaluate(() => {
+    const b = document.querySelector('#player-root .skip-button');
+    return b && !b.classList.contains('hidden') ? { text: b.textContent.trim(), holds: b.classList.contains('holds-ok') } : null;
+  });
+  const introButton = await waitFor(async () => { const b = await skipButton(); return b?.text === 'Skip intro' ? b : null; }, { timeout: 5000 });
+  await check('skip: the intro chapter brings up the Skip button, holding OK', introButton?.holds === true, JSON.stringify(introButton));
+  await shot('11-skip-intro');
+  await key('Enter');
+  const skipped = await waitFor(async () => (await mpvGet('time-pos')) >= 10, { timeout: 5000 });
+  await check('skip: OK jumps past the intro and playback carries on',
+    !!skipped && (await mpvGet('time-pos')) < 20 && (await mpvGet('pause')) === false, `time-pos=${await mpvGet('time-pos')}`);
+  await check('skip: the button goes once the intro is behind', !!await waitFor(async () => (await skipButton()) === null, { timeout: 3000 }));
+  await page.evaluate(() => window.shell.mpv.command('seek', 23, 'absolute'));
+  const creditsButton = await waitFor(async () => { const b = await skipButton(); return b?.text === 'Skip credits' ? b : null; }, { timeout: 5000 });
+  await check('skip: the credits chapter offers to skip them', !!creditsButton, JSON.stringify(await skipButton()));
+  await page.evaluate(async () => (await import('./js/player.js')).closePlayer());
+  await page.waitForTimeout(500);
+  const watchedEpisode = await page.evaluate(() => JSON.parse(localStorage.getItem('stv.watched') || '{}')['series:mock:series1']?.['mock:series1:1:1']);
+  await check('watched: an episode left during its credits is recorded as watched',
+    watchedEpisode?.done === true && watchedEpisode.time >= 22, JSON.stringify(watchedEpisode));
+  await page.evaluate(() => window.stremioTV.router.show('detail', { type: 'series', id: 'mock:series1' }));
+  await page.waitForSelector('.screen:not(.hidden) .episode-item');
+  const episodeBars = await page.evaluate(() => [...document.querySelectorAll('.screen:not(.hidden) .episode-item')].slice(0, 2)
+    .map((item) => item.querySelector('.progress-strip > div')?.style.width || null));
+  await check('watched: the season list shows a full bar on it and none on the next', episodeBars[0] === '100%' && episodeBars[1] === null, JSON.stringify(episodeBars));
+  await shot('12-watched-bars');
+
   console.log('  ' + shmUsage());
   await check('app still running', !appExited);
   await check('no uncaught page errors', pageErrors.length === 0, pageErrors.join(' | '));
@@ -553,6 +681,93 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await killedLaunchChecks();
   }
   return;
+
+  async function hdrChecks() {
+    const open = (file) => page.evaluate(async (url) => {
+      (await import('./js/player.js')).openPlayer({ url, meta: { type: 'movie', id: 'mock:hdr', name: 'HDR title' }, streamTitle: 'HDR sample' });
+    }, `${mockAddon.BASE}/${file}`);
+    const video = () => page.evaluate(() => window.shell.videoDiagnostics());
+    const describe = async () => JSON.stringify(await video());
+    const onPath = (path) => waitFor(async () => (await video()).path === path, { timeout: 25000 });
+    // The window alone, without what lies beneath it: how much of it lets the video through.
+    const seeThrough = (file) => {
+      const png = PNG.sync.read(fs.readFileSync(file));
+      let clear = 0;
+      for (let i = 3; i < png.data.length; i += 4) if (png.data[i] < 8) clear++;
+      return clear / (png.data.length / 4);
+    };
+    const advances = async (label) => {
+      const t = await mpvGet('time-pos');
+      await check(label, !!await waitFor(async () => (await mpvGet('time-pos')) > t + 0.5 && !(await mpvGet('pause')), { timeout: 8000 }),
+        `${t} -> ${await mpvGet('time-pos')}`);
+    };
+    await open('sample-hdr10.mkv');
+    await check('HDR: the title gets its surface', !!await onPath('hdr-surface'), await describe());
+    const state = await video();
+    await check('HDR: recognised as HDR10, nothing to report', state.range === 'HDR10' && state.fallback === '', JSON.stringify(state));
+    await check('HDR: mpv writes BT.2020 PQ', (await mpvGet('target-trc')) === 'pq' && (await mpvGet('target-prim')) === 'bt.2020');
+    await check('HDR: it starts at the beginning', (await mpvGet('time-pos')) < 6, String(await mpvGet('time-pos')));
+    await advances('HDR: playback runs on the surface');
+    await page.waitForTimeout(500);
+    const clearShot = await shot('13-hdr-window');
+    await check('HDR: the window lets the video through', !!clearShot && seeThrough(clearShot) > 0.95, clearShot && String(seeThrough(clearShot)));
+    await key('Enter');
+    await check('HDR: OK pauses', !!await waitFor(() => mpvGet('pause'), { timeout: 3000 }));
+    await key('ArrowDown');
+    await page.waitForTimeout(600);
+    const overlayShot = await shot('14-hdr-overlay');
+    await check('HDR: the controls are drawn over it', !!overlayShot && (await playerClass('show-controls'))
+      && seeThrough(overlayShot) < seeThrough(clearShot) - 0.05, overlayShot && String(seeThrough(overlayShot)));
+    await key('Escape');
+    await key('Enter');
+    await check('HDR: OK resumes', !!await waitFor(async () => (await mpvGet('pause')) === false, { timeout: 3000 }));
+    await key('i');
+    await check('HDR: stats name the output', !!await waitFor(async () => /HDR10 as HDR \(\d+-bit PQ bt\.2020/.test(await page.text('.stats-panel')), { timeout: 4000 }));
+    await key('i');
+
+    // Dolby Vision profile 5: on the surface where libmpv applies its metadata (client API 2.7,
+    // the Flatpak's), in the window with an older one (the dev container's).
+    await open('sample-dv5.mkv');
+    await check('HDR: Dolby Vision profile 5 is recognised', !!await waitFor(async () => (await video()).range === 'DV P5'
+      && ((await video()).path === 'hdr-surface' || (await video()).fallback), { timeout: 25000 }), await describe());
+    const dolby = await video();
+    await check('HDR: and shown where its colours can be right', dolby.path === 'hdr-surface'
+      ? dolby.surface.renderer === 'gpu-next' && dolby.fallback === ''
+      : dolby.fallback === 'Dolby Vision profile 5 is not supported in HDR', JSON.stringify(dolby));
+    await advances('HDR: where it plays too');
+
+    // The next title is SDR: back in the window, as ever.
+    await open('sample.webm');
+    await check('HDR: an SDR title is drawn in the window again', !!await waitFor(async () => (await video()).range === 'SDR'
+      && (await video()).path === 'embedded' && (await mpvGet('time-pos')) > 1, { timeout: 25000 }), await describe());
+    await page.waitForTimeout(500);
+    const sdrShot = await shot('15-sdr-after-hdr');
+    const sdrBars = sdrShot ? barShares(sdrShot) : { red: 0, blue: 0 };
+    await check('HDR: with its picture', sdrBars.red > 0.1 && sdrBars.blue > 0.1, JSON.stringify(sdrBars));
+    await check('HDR: and mpv writes SDR again', (await mpvGet('target-trc')) === 'auto', String(await mpvGet('target-trc')));
+
+    // Turned off in Settings: HDR titles stay in the window too.
+    await page.evaluate(() => window.stremioTV.Storage.setSettings({ hdrMode: 'off' }));
+    await open('sample-hdr10.mkv');
+    await check('HDR: off keeps the title in the window', !!await waitFor(async () => (await video()).range === 'HDR10'
+      && (await video()).fallback === 'HDR is off in Settings', { timeout: 25000 }), await describe());
+    await advances('HDR: where it plays');
+    await page.evaluate(() => window.stremioTV.Storage.setSettings({ hdrMode: 'auto' }));
+
+    // Leaving the player from the surface.
+    await open('sample-hdr10.mkv');
+    await check('HDR: on again', !!await onPath('hdr-surface'), await describe());
+    await key('Escape');
+    // The first Back only hides the controls when they are still up.
+    if (!await waitFor(() => playerClass('hidden'), { timeout: 1500 })) await key('Escape');
+    await check('HDR: Back leaves the player and the surface', !!await waitFor(async () => (await playerClass('hidden'))
+      && (await mpvGet('idle-active')) && (await video()).path === 'embedded', { timeout: 8000 }), await describe());
+    await page.evaluate(() => {
+      const lib = JSON.parse(localStorage.getItem('stv.library') || '{}');
+      delete lib['movie:mock:hdr'];
+      localStorage.setItem('stv.library', JSON.stringify(lib));
+    });
+  }
 
   // A second launch, on X11 this time, with the settings the first one stored: it plays
   // through libmpv, reconnects to Home Assistant, and is then killed. Without a clean
@@ -652,6 +867,26 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await check('bridge: absolute seek reaches libmpv', !!await waitFor(async () => Math.abs((await mpvGet('time-pos')) - 8) < 1, {timeout:4000}));
     await check('bridge: play acknowledged', (await call('play')).ok);
     await check('bridge: play reaches libmpv', !!await waitFor(async () => (await mpvGet('pause')) === false, {timeout:4000}));
+    // A cast needs the sound output: release_audio closes it where a plain pause keeps it.
+    const audioOpen = async () => (await call('get_state')).result?.media?.audio_open;
+    await check('bridge: release_audio is advertised', (await call('get_state')).result?.capabilities?.includes('release_audio'));
+    await check('bridge: playing holds the audio output', await waitFor(async () => (await audioOpen()) === true && !!(await mpvGet('current-ao')), {timeout:5000}));
+    await call('pause');
+    await page.waitForTimeout(500);
+    await check('bridge: a plain pause keeps decoded audio open', (await audioOpen()) === true);
+    const releasedAudio = await call('pause', {release_audio:true});
+    await check('bridge: release_audio answers once the output is closed', releasedAudio.result?.audio_open === false
+      && !(await mpvGet('current-ao')) && (await audioOpen()) === false, JSON.stringify(releasedAudio));
+    await page.evaluate(() => { window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); });
+    await page.waitForTimeout(500);
+    await check('bridge: it stays paused and closed when focus comes back', (await mpvGet('pause')) === true && (await audioOpen()) === false);
+    await call('play');
+    await check('bridge: play reopens the output', await waitFor(async () => (await mpvGet('pause')) === false && (await audioOpen()) === true, {timeout:5000}));
+    const releasedPlaying = await call('pause', {release_audio:true});
+    await check('bridge: release_audio while playing pauses and closes', releasedPlaying.result?.audio_open === false
+      && (await mpvGet('pause')) === true && (await audioOpen()) === false, JSON.stringify(releasedPlaying));
+    await call('play');
+    await check('bridge: and play brings it back once more', await waitFor(async () => (await mpvGet('pause')) === false && (await audioOpen()) === true, {timeout:5000}));
     const secondaryEnv = {...process.env}; delete secondaryEnv.QTWEBENGINE_REMOTE_DEBUGGING;
     const secondary = spawn(BIN, [], {env:secondaryEnv, stdio:'ignore'});
     const exit = await new Promise(resolve => {
@@ -666,6 +901,7 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await check('bridge: browse rejects bad page bounds', (await call('browse', {limit: 500})).error?.code === 'invalid_request');
     await check('bridge: stop closes player', !!await waitFor(() => page.evaluate(() => document.getElementById('player-root').classList.contains('hidden'))));
     const noPlayer = await call('pause');
+    await check('bridge: with no player nothing holds the audio output', await waitFor(async () => (await audioOpen()) === false, {timeout:4000}));
     await check('bridge: no-player controls return an error', !noPlayer.ok && noPlayer.error.code === 'not_playing');
   }
 

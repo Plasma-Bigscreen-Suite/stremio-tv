@@ -11,6 +11,9 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QQuickWindow>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QTimer>
 #include <unistd.h>
 #ifdef STREMIO_TV_HAVE_DBUS
 #include <QDBusConnection>
@@ -30,6 +33,20 @@ bool envFlag(const char *name) {
 QString readText(const QString &path) {
     QFile f(path);
     return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+}
+
+// The request to the updater and its answer, in the cache folder (inside the Flatpak:
+// ~/.var/app/<app id>/cache, the one place both sides can reach).
+QString updateFile(const char *kind) {
+    return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+        + QStringLiteral("/stremio-tv-update.") + QLatin1String(kind);
+}
+
+// How long to wait for the updater to take a request, and then to finish. The
+// environment can shorten both (the tests do).
+int waitMs(const char *name, int fallback) {
+    const int ms = qEnvironmentVariableIntValue(name);
+    return ms > 0 ? ms : fallback;
 }
 } // namespace
 
@@ -62,8 +79,13 @@ QString ShellBridge::injectScript() const {
 
 bool ShellBridge::windowed() const { return envFlag("STREMIO_TV_WINDOWED"); }
 bool ShellBridge::testMode() const { return envFlag("STREMIO_TV_TEST"); }
+QString ShellBridge::version() const { return QStringLiteral(STREMIO_TV_VERSION); }
 
 void ShellBridge::proxyFetch(const QString &url, int requestId) {
+    fetchWithHeaders(url, requestId, {});
+}
+
+void ShellBridge::fetchWithHeaders(const QString &url, int requestId, const QVariantMap &headers) {
     const QUrl target(url);
     if (target.scheme() != QLatin1String("http") && target.scheme() != QLatin1String("https")) {
         emit proxyFetchDone(requestId, { { "ok", false }, { "status", 0 }, { "contentType", "" },
@@ -72,6 +94,14 @@ void ShellBridge::proxyFetch(const QString &url, int requestId) {
     }
     QNetworkRequest request(target);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    for (auto it = headers.cbegin(); it != headers.cend(); ++it) {
+        const QByteArray name = it.key().toLatin1();
+        const QByteArray value = it.value().toString().toUtf8();
+        // A header that would break out of its line is left out.
+        if (name.isEmpty() || name.contains(':') || name.contains('\r') || name.contains('\n')
+            || value.contains('\r') || value.contains('\n')) continue;
+        request.setRawHeader(name, value);
+    }
     QNetworkReply *reply = net_->get(request);
     connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received, qint64) {
         if (received > kMaxFetchBytes) reply->abort();
@@ -147,10 +177,60 @@ QVariantMap ShellBridge::systemStats() {
     return out;
 }
 
+void ShellBridge::startUpdate(bool force) {
+    if (updateTimer_) return; // one run at a time; this caller gets the same answer
+    const QString request = updateFile("request");
+    QFile::remove(updateFile("status"));
+    QDir().mkpath(QFileInfo(request).path());
+    // Written whole: the updater starts the moment the file exists.
+    QSaveFile file(request);
+    if (!file.open(QIODevice::WriteOnly) || file.write(force ? "force\n" : "check\n") < 0 || !file.commit()) {
+        emit updateDone({ { "state", "failed" }, { "detail", "Could not write the update request." } });
+        return;
+    }
+    updateClock_.start();
+    updateTimer_ = new QTimer(this);
+    connect(updateTimer_, &QTimer::timeout, this, &ShellBridge::pollUpdate);
+    updateTimer_->start(250);
+}
+
+void ShellBridge::pollUpdate() {
+    const QString request = updateFile("request");
+    const QString status = updateFile("status");
+    QVariantMap result;
+    if (QFileInfo::exists(request)) {
+        // The updater removes the request as it starts. Still there: nobody is listening.
+        if (updateClock_.elapsed() < waitMs("STREMIO_TV_UPDATE_ACK_MS", 10 * 1000)) return;
+        QFile::remove(request);
+        result = { { "state", "unavailable" }, { "detail", "" } };
+    } else if (QFileInfo::exists(status)) {
+        const QString line = readText(status).trimmed();
+        const QString state = line.section(u' ', 0, 0);
+        const bool known = state == QLatin1String("current") || state == QLatin1String("installed")
+            || state == QLatin1String("failed");
+        result = { { "state", known ? state : QStringLiteral("failed") },
+                   { "detail", known ? line.section(u' ', 1) : QString() } };
+    } else {
+        if (updateClock_.elapsed() < waitMs("STREMIO_TV_UPDATE_TIMEOUT_MS", 20 * 60 * 1000)) return;
+        result = { { "state", "failed" }, { "detail", "The updater did not report back." } };
+    }
+    updateTimer_->stop();
+    updateTimer_->deleteLater();
+    updateTimer_ = nullptr;
+    emit updateDone(result);
+}
+
 void ShellBridge::setVideoLayer(bool visible) {
     if (videoLayer_ == visible) return;
     videoLayer_ = visible;
     emit videoLayerChanged();
+}
+
+void ShellBridge::setHdrMode(const QString &mode) {
+    const QString next = mode == QLatin1String("off") ? mode : QStringLiteral("auto");
+    if (hdrMode_ == next) return;
+    hdrMode_ = next;
+    emit hdrModeChanged();
 }
 
 void ShellBridge::updateInhibit() {

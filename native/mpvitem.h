@@ -23,10 +23,20 @@ public:
     void setController(MpvController *controller);
     std::shared_ptr<MpvCore> core() const { return core_; }
 
+    // Draw: the video, here. Hold: nothing yet, it may be about to go elsewhere. Release: the
+    // render context is given up, for the HDR surface (libmpv has one at a time).
+    enum class Mode { Draw, Hold, Release };
+    Mode mode() const { return mode_; }
+    virtual void setMode(Mode mode);
+
 signals:
     void controllerChanged();
+    // mpv can draw here again / no longer.
+    void contextReady();
+    void contextReleased();
 
 private:
     QPointer<MpvController> controller_;
     std::shared_ptr<MpvCore> core_;
+    Mode mode_ = Mode::Draw;
 };

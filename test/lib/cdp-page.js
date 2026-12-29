@@ -12,6 +12,7 @@ const KEYS = {
   ArrowUp: { code: 'ArrowUp', keyCode: 38 },
   ArrowRight: { code: 'ArrowRight', keyCode: 39 },
   ArrowDown: { code: 'ArrowDown', keyCode: 40 },
+  i: { code: 'KeyI', keyCode: 73, text: 'i' },
 };
 
 class CdpPage {

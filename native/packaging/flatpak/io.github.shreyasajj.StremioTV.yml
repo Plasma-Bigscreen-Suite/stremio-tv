@@ -118,11 +118,13 @@ modules:
     sources:
       - type: git
         url: https://github.com/mpv-player/mpv.git
-        tag: v0.42.0
-        commit: b0841e8c4d156b8403dc1876c4cbd9011eb583f3
+        # 219 commits after v0.42.0, unreleased: the merge of mpv-player/mpv#18845, the first
+        # with the gpu-next renderer in the render API. The HDR surface needs it for Dolby
+        # Vision profile 5. Back to a tag with the next release (0.43).
+        commit: 37d7b139af0a00027b46b2435fa7d108014c820f
       # --audio-spdif-pause-bursts: valid IEC 61937 silence for passthrough
       # (Settings → Passthrough pause). Upstream: mpv-player/mpv#18771
-      # (request #18770): the same two commits, on v0.42.0. Drop it once mpv
+      # (request #18770): the same two commits, made on v0.42.0. Drop it once mpv
       # has it.
       - type: patch
         path: patches/mpv-spdif-pause-bursts.patch

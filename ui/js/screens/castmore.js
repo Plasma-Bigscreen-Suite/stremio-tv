@@ -1,11 +1,14 @@
 // Settings → Cast & more: when the cast preview shows, for how long and on
-// which side, what the panel offers, and an optional TMDB key.
+// which side, what the panel offers, an optional TMDB key, and an optional proxy
+// that the TMDB requests go through. Both can be filled in from an AIOStreams account.
 
 import { el, pickerModal } from '../ui.js';
 import { Storage } from '../storage.js';
 import { oskPrompt } from '../keyboard.js';
 import { icon } from '../icons.js';
 import { TMDB_ATTRIBUTION } from '../castprovider.js';
+import { castProxy } from '../castproxy.js';
+import { aioAccount, importCastSettings } from '../aioimport.js';
 
 const AUTO = [
   { label: 'At start and on pause', value: 'both' },
@@ -15,6 +18,11 @@ const AUTO = [
 ];
 const SECONDS = [3, 5, 8].map((n) => ({ label: `${n} seconds`, value: n }));
 const SIDES = [{ label: 'Left', value: 'left' }, { label: 'Right', value: 'right' }];
+const PROXIES = [
+  { label: 'Directly', value: 'off' },
+  { label: 'MediaFlow proxy', value: 'mediaflow' },
+  { label: 'AIOStreams proxy', value: 'aiostreams' },
+];
 const TOGGLES = [
   { key: 'castMovies', title: 'Movies', sub: 'Show Cast & more while watching a movie' },
   { key: 'castSeries', title: 'Series', sub: 'Show Cast & more while watching an episode' },
@@ -79,8 +87,36 @@ export async function render() {
     const v = await oskPrompt({ title: 'TMDB API key (empty to clear)', value: '' });
     if (v !== null) save({ castTmdbKey: v.trim() });
   }, { attrs: { 'data-cast': 'tmdb' } });
+  // Fills in the key and the proxy from the account behind an installed AIOStreams add-on.
+  let aioNote = '';
+  const aio = item('Get from AIOStreams', async () => {
+    const account = aioAccount(Storage.getAddons());
+    if (!account) { aioNote = ''; return refresh(); }
+    const password = await oskPrompt({ title: `Password of your ${account.name} configuration`, value: '', password: true });
+    if (!password) return;
+    aioNote = 'Asking AIOStreams…';
+    refresh();
+    try {
+      const got = await importCastSettings({ ...account, password });
+      const parts = [got.key && 'the TMDB key', got.proxy && `the ${labelOf(PROXIES, got.proxy)}`].filter(Boolean);
+      aioNote = parts.length ? `Filled in ${parts.join(' and ')}.` : 'That account has no TMDB key and no proxy the app can use.';
+      save(got.patch);
+    } catch (e) {
+      aioNote = e.code === 'password' ? 'AIOStreams did not accept that password.'
+        : e.code === 'unreachable' ? 'AIOStreams did not answer.' : 'AIOStreams sent an answer the app could not use.';
+      refresh();
+    }
+  }, { attrs: { 'data-cast': 'aio' } });
+  const proxy = item('Send TMDB requests', () => pick('castProxy', 'Send TMDB requests', PROXIES), { attrs: { 'data-cast': 'proxy' } });
+  const ask = (key, title, options) => async () => {
+    const v = await oskPrompt({ title, value: options?.password ? '' : Storage.getSettings()[key] || '', ...options });
+    if (v !== null) save({ [key]: v.trim() });
+  };
+  const proxyUrl = item('Proxy address', ask('castProxyUrl', 'Proxy address'), { attrs: { 'data-cast': 'proxy-url' } });
+  const proxyUser = item('Proxy user', ask('castProxyUser', 'Proxy user'), { attrs: { 'data-cast': 'proxy-user' } });
+  const proxyPassword = item('Proxy password', ask('castProxyPassword', 'Proxy password (empty to clear)', { password: true }), { attrs: { 'data-cast': 'proxy-password' } });
 
-  const dependent = [auto, seconds, side, ...toggles, tmdb].map((r) => r.node);
+  const dependent = [auto, seconds, side, ...toggles, aio, tmdb, proxy].map((r) => r.node);
   const note = el('p', { class: 'screen-intro', text: TMDB_ATTRIBUTION });
   list.append(main.node);
   root.append(note);
@@ -107,8 +143,25 @@ export async function render() {
     toggles.forEach((t) => setPill(t.pill, !!s[t.key]));
     tmdb.sub.textContent = `${maskKey(s.castTmdbKey)}. Photos, characters, crew, biographies and other ` +
       'credits come from TMDB when a key is set; without one the app shows what your add-ons provide.';
+    const account = aioAccount(Storage.getAddons());
+    aio.sub.textContent = aioNote || (account
+      ? `Fills in the TMDB key and the proxy from your ${account.name} configuration. Asks for its password, which is not kept.`
+      : 'Needs an AIOStreams add-on: install yours first.');
+    const p = castProxy(s);
+    const name = labelOf(PROXIES, p?.kind);
+    proxy.sub.textContent = !p ? 'Directly. TMDB sees this device’s address.'
+      : p.ready ? `${name}. TMDB sees the proxy’s address, not this device’s.`
+        : `${name}, not set up yet: it needs ${p.kind === 'aiostreams' ? 'an address, a user and a password' : 'an address and a password'}. Until then nothing is asked of TMDB.`;
+    proxyUrl.sub.textContent = `${p?.base || (s.castProxyUrl ? 'Not a web address' : 'Not set')}. ${p?.kind === 'aiostreams'
+      ? 'Where your AIOStreams runs.' : 'Where your MediaFlow proxy runs.'}`;
+    proxyUser.sub.textContent = `${s.castProxyUser || 'Not set'}. A user from the AIOSTREAMS_AUTH setting of your AIOStreams server.`;
+    proxyPassword.sub.textContent = `${s.castProxyPassword ? 'Set' : 'Not set'}. Kept on this device and sent to the proxy with every request.`;
     if (s.castEnabled && !dependent[0].isConnected) list.append(...dependent);
     if (!s.castEnabled) dependent.forEach((n) => n.remove());
+    // The proxy's own rows follow its picker, and only while a proxy is picked.
+    const wanted = s.castEnabled && p ? [proxyUrl, p.kind === 'aiostreams' && proxyUser, proxyPassword].filter(Boolean).map((r) => r.node) : [];
+    for (const r of [proxyUrl, proxyUser, proxyPassword]) if (!wanted.includes(r.node)) r.node.remove();
+    wanted.reduce((after, node) => { if (after.nextSibling !== node) after.after(node); return node; }, proxy.node);
   }
 
   refresh();

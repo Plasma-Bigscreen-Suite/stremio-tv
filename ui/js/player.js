@@ -11,13 +11,16 @@
 // cast shows for a few seconds when a title starts and while it is paused by
 // hand, and a button in the control row opens a panel on the left with the
 // cast, trivia, music and crew. Playback carries on underneath all of it.
+//
+// Skip (when it is on in Settings): while an intro, a recap or the end credits
+// play, a Skip button shows; OK skips while it is new, see skipbutton.js.
 
 import { Nav } from './nav.js';
 import { Storage } from './storage.js';
 import { el, toast, formatTime, pickerModal, hasOpenModal, closeAllModals } from './ui.js';
 import { getSubtitles } from './addons.js';
 import {
-  MpvVideo, nativeMpvAvailable, applyAudioOutput, pauseBurstsSupported, trackLabel, audioTrackDetails, audioOutputSummary,
+  MpvVideo, nativeMpvAvailable, applyAudioOutput, applyHdrMode, pauseBurstsSupported, trackLabel, audioTrackDetails, audioOutputSummary,
 } from './mpv-video.js';
 import { iconSvg } from './icons.js';
 import { createStatsPanel } from './stats.js';
@@ -28,6 +31,7 @@ import { cachedMeta } from './art.js';
 import { castOptions, castFromMeta, mergeCast } from './castinfo.js';
 import { loadCastExtras, loadProfile, hasProfile } from './castprovider.js';
 import { createCastPreview, createCastPanel } from './castpanel.js';
+import { createSkip } from './skipbutton.js';
 
 const SEEK_COMMIT_MS = 650;
 const AUTOHIDE_MS = 5000;
@@ -122,6 +126,13 @@ export function openPlayer(ctx) {
   }
   const playBtn = button('pause', 'Pause', () => togglePlay(), { 'data-nav-default': '' });
   s.playBtn = playBtn;
+  const goNext = ctx.nextVideo && ctx.onNext ? () => {
+    const next = ctx.nextVideo;
+    closePlayer();
+    ctx.onNext(next);
+  } : null;
+  // Hidden unless an intro, a recap or the credits are playing.
+  const skipBtn = button('forward', 'Skip', () => s.skip?.activate(), { class: 'focusable player-btn hidden', 'data-skip': '' });
   button('subtitles', 'Subtitles', () => subtitleMenu());
   button('audio', 'Audio', () => audioMenu());
   button('speed', 'Speed', () => speedMenu());
@@ -129,11 +140,15 @@ export function openPlayer(ctx) {
   // feature is off.
   const castBtn = button('people', 'Cast & more', () => s.cast.openPanel(), { class: 'focusable player-btn hidden' });
   button('info', 'Stats', () => toggleStats());
-  if (ctx.nextVideo && ctx.onNext) {
-    button('next', 'Next episode', () => {
-      const next = ctx.nextVideo;
-      closePlayer();
-      ctx.onNext(next);
+  if (goNext) button('next', 'Next episode', goNext);
+
+  // ---- Skip intro / recap / credits ----
+  const skipSettings = Storage.getSettings();
+  if (skipSettings.skipEnabled && ctx.meta) {
+    s.skip = createSkip({
+      root, video, ctx, settings: skipSettings, rowButton: skipBtn, focusFallback: playBtn, onNext: goNext,
+      beforeSkip: () => cancelScrub(),
+      leanBack: () => s.mode !== 'controls' && !s.cast?.panelOpen && !hasOpenModal(),
     });
   }
 
@@ -141,6 +156,7 @@ export function openPlayer(ctx) {
   if (video.isNative) {
     const settings = Storage.getSettings();
     applyAudioOutput(video.mpv, settings);
+    applyHdrMode(settings);
     if (settings.passthroughPause === 'bursts') {
       pauseBurstsSupported(video.mpv).then((ok) => { video.pauseBursts = ok; });
     }
@@ -156,21 +172,17 @@ export function openPlayer(ctx) {
     applySubtitleSize();
     updateBar();
     s.cast?.loadExtras();
+    s.skip?.load();
   });
   video.addEventListener('canplay', () => root.classList.remove('loading'));
   video.addEventListener('waiting', () => root.classList.add('loading'));
   video.addEventListener('playing', () => { root.classList.remove('loading'); refreshPlayButton(); s.cast?.onPlaying(); });
   video.addEventListener('pause', () => { refreshPlayButton(); s.cast?.tick(); });
-  video.addEventListener('timeupdate', () => { if (s.pendingSeek === null) updateBar(); s.cast?.tick(); });
+  video.addEventListener('timeupdate', () => { if (s.pendingSeek === null) updateBar(); s.cast?.tick(); s.skip?.tick(); });
   video.addEventListener('ended', () => {
     saveProgress();
-    if (ctx.nextVideo && ctx.onNext) {
-      const next = ctx.nextVideo;
-      closePlayer();
-      ctx.onNext(next);
-    } else {
-      closePlayer();
-    }
+    if (goNext) goNext();
+    else closePlayer();
   });
   video.addEventListener('error', () => fail('This stream could not be played'));
 
@@ -232,6 +244,7 @@ export function openPlayer(ctx) {
       Nav.focus(playBtn);
     }
     s.cast?.placeCaptions();
+    s.skip?.tick();
     bumpAutohide();
   }
   s.setMode = setMode;
@@ -326,6 +339,16 @@ export function openPlayer(ctx) {
       // let the seek bar linger a moment, then hide
       setTimeout(() => { if (s.mode === 'seek' && s.pendingSeek === null) setMode('hidden'); }, 900);
     }
+  }
+  // Drops a scrub that has not been applied yet: what replaces it (a skip)
+  // must not be undone when the scrub's timer runs out.
+  function cancelScrub() {
+    if (s.pendingSeek === null) return;
+    clearTimeout(s.seekCommitTimer);
+    s.pendingSeek = null;
+    s.seekStreak = 0;
+    seekPreview.textContent = '';
+    if (s.mode === 'seek') setMode('hidden');
   }
   seekBar.addEventListener('click', () => togglePlay());
 
@@ -486,6 +509,15 @@ export function openPlayer(ctx) {
       duration: video.duration,
       source: ctx.source || null,
     });
+    // The record above is per title; this one keeps every episode's own bar.
+    Storage.saveWatched({
+      type: ctx.meta.type,
+      id: ctx.meta.id,
+      videoId: ctx.videoId || null,
+      time: video.currentTime,
+      duration: video.duration,
+      creditsStart: s.skip?.creditsStart(),
+    });
   }
   s.saveProgress = saveProgress;
   s.saveTimer = setInterval(saveProgress, 5000);
@@ -501,6 +533,10 @@ export function openPlayer(ctx) {
       updateBar();
       reportToHa();
       return;
+    }
+    if (cmd.action === 'pause' && cmd.releaseAudio) {
+      if (!video.paused) togglePlay({ byHand: false });
+      return video.releaseAudio?.();
     }
     const wantPaused = cmd.action === 'pause' ? true : cmd.action === 'play' ? false : !video.paused;
     if (wantPaused !== video.paused) togglePlay({ byHand: false });
@@ -587,8 +623,8 @@ export function openPlayer(ctx) {
       title,
       subtitle: ctx.videoLabel || '',
       tabs: castOpts.tabs,
-      hasProfile: (person) => hasProfile(person, { tmdbKey: castOpts.tmdbKey }),
-      loadProfile: (person, signal) => loadProfile(person, { meta: ctx.meta, tmdbKey: castOpts.tmdbKey, signal }),
+      hasProfile: (person) => hasProfile(person, { tmdbKey: castOpts.tmdbKey, proxy: castOpts.proxy }),
+      loadProfile: (person, signal) => loadProfile(person, { meta: ctx.meta, tmdbKey: castOpts.tmdbKey, proxy: castOpts.proxy, signal }),
       onClose: () => c.closePanel(),
     });
     // Under the title and the control bar, which its dark backing would dim.
@@ -691,7 +727,7 @@ export function openPlayer(ctx) {
       async loadExtras() {
         const got = await loadCastExtras({
           meta: ctx.meta, videoId: ctx.videoId, duration: video.duration,
-          tmdbKey: castOpts.tmdbKey, tabs: castOpts.tabs, signal: abort.signal,
+          tmdbKey: castOpts.tmdbKey, proxy: castOpts.proxy, tabs: castOpts.tabs, signal: abort.signal,
         });
         if (abort.signal.aborted) return;
         extras = got;
@@ -783,6 +819,9 @@ function makeKeyHandler(s) {
       if (k === 'ArrowLeft') { s.scrub(-1); return true; }
       if (k === 'ArrowRight') { s.scrub(1); return true; }
       if (k === 'ArrowUp' || k === 'ArrowDown') { s.setMode('controls'); return true; }
+      // A Skip button that just appeared takes OK, and Back puts it away.
+      if (s.skip?.holdsOk && Nav.isEnterKey(k)) { s.skip.activate(); return true; }
+      if (s.skip?.holdsOk && Nav.isBackKey(k)) { s.skip.dismiss(); return true; }
       if (Nav.isEnterKey(k)) { s.togglePlay(); return true; }
       if (Nav.isBackKey(k)) {
         if (s.mode === 'seek') { s.setMode('hidden'); return true; }
@@ -821,6 +860,7 @@ export function closePlayer() {
   clearTimeout(s.autohideTimer);
   clearTimeout(s.seekCommitTimer);
   s.cast?.destroy();
+  s.skip?.destroy();
   Nav.popKeyHandler(s.keyHandler);
   // By name: a dialog left open above the player would be the top scope.
   if (s.scoped) Nav.removeScope(s.root);

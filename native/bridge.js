@@ -67,18 +67,33 @@
         return (cb) => { set.add(cb); return () => set.delete(cb); };
       };
 
+      // One update run at a time: everyone who asked gets its answer.
+      const updateWaiters = [];
+      native.updateDone.connect((result) => updateWaiters.splice(0).forEach((done) => done(result)));
+
       window.shell = {
         isNative: true,
         testMode: native.testMode,
-        proxyFetch: (url) => new Promise((resolve) => {
+        version: native.version,
+        update: (force) => new Promise((resolve) => {
+          updateWaiters.push(resolve);
+          native.startUpdate(!!force);
+        }),
+        // { headers } is optional: a sign-in for an API that does not answer cross-origin requests.
+        proxyFetch: (url, { headers } = {}) => new Promise((resolve) => {
           const id = ++fetchSeq;
           pendingFetches.set(id, resolve);
-          native.proxyFetch(String(url), id);
+          if (headers) native.fetchWithHeaders(String(url), id, headers);
+          else native.proxyFetch(String(url), id);
         }),
         readClipboard: () => new Promise((resolve) => native.readClipboard(resolve)),
         quit: () => native.quit(),
         setPlaybackActive: (playing) => native.setPlaybackActive(!!playing),
         setVideoLayer: (visible) => native.setVideoLayer(!!visible),
+        // Settings → HDR video (auto | off), from the next file on; and what became of the
+        // stream playing: { range, dolbyVisionProfile, path, surface, fallback }.
+        setHdrMode: (mode) => native.setHdrMode(String(mode)),
+        videoDiagnostics: () => native.videoDiagnostics,
         onWindowBlur: listeners(native.windowBlur),
         onWindowFocus: listeners(native.windowFocus),
         saveScreenshot: (path) => new Promise((resolve) => native.saveScreenshot(String(path), resolve)),
