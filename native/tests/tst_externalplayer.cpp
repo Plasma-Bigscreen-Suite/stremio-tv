@@ -142,7 +142,7 @@ private slots:
         QVERIFY(external ? rig.outside() : rig.inside());
         QCOMPARE(rig.display.calls.contains("Acquire stremio {}"), asked);
         QCOMPARE(rig.loads(), external ? 1 : 0);
-        QCOMPARE(rig.loaded.count(), 1);
+        QTRY_COMPARE(rig.loaded.count(), 1);
         QCOMPARE(rig.mpv.ownProperty("idle-active").toBool(), external);
         QCOMPARE(rig.told("external-fallback"), notice.isEmpty() ? QVariantList() : QVariantList{notice});
         QCOMPARE(rig.ended.count(), 0);
@@ -216,6 +216,8 @@ private slots:
         QCOMPARE(rig.get("speed").toDouble(), 1.0);
         QVERIFY(!rig.get("paused-for-cache").toBool());
         QVERIFY(rig.get("chapter-list").isValid());
+        // What it does not speak of is libmpv's to say, which has nothing to do.
+        QTRY_VERIFY(rig.get("idle-active").toBool());
         const auto several = rig.mpv.getProperties({"pause", "duration"});
         QCOMPARE(several.value("duration").toDouble(), 5400.0);
 
@@ -590,6 +592,7 @@ private slots:
             r.display.answer = QStringLiteral("{\"socket\":\"%1/../../ipc\"}").arg(FakeDvPlayer::path()); }) << nothing << "Failed";
         QTest::newRow("nobody listens") << Do([](Rig &r) {
             r.display.answer = QStringLiteral("{\"socket\":\"%1-gone\"}").arg(FakeDvPlayer::path()); }) << nothing << "no connection";
+        QTest::newRow("another client") << Do([](Rig &r) { r.display.player.busy = true; }) << nothing << "it has another client";
         QTest::newRow("another protocol") << Do([](Rig &r) { r.display.player.protocol = 2; }) << nothing << "another protocol";
         QTest::newRow("the film is refused") << Do([](Rig &r) { r.display.player.refusals.insert("load", "bad-value"); }) << nothing << "bad-value";
         QTest::newRow("no picture") << Do([](Rig &r) { r.display.player.starts = false; }) << nothing << "timeout";
@@ -766,9 +769,9 @@ private slots:
         QTest::qWait(300);
         QCOMPARE(rig.loaded.count(), 1);
         rig.display.over("released");
+        QTRY_COMPARE(rig.loaded.count(), 2);
+        QTRY_COMPARE(rig.loads(), next == kSdr ? 1 : 2);
         QVERIFY(next == kSdr ? rig.inside() : rig.outside());
-        QCOMPARE(rig.loads(), next == kSdr ? 1 : 2);
-        QCOMPARE(rig.loaded.count(), 2);
     }
 
     // Closed while the end of the film was still to be told of, and while libmpv was to take over.

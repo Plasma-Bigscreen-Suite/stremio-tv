@@ -123,11 +123,12 @@ void ExclusiveDisplay::release(bool pressHome) {
 
 void ExclusiveDisplay::giveBack(bool pressHome, const QString &reason) {
     hold_ = Hold::Releasing;
+    releasing_ = reason;
     auto *watcher = new QDBusPendingCallWatcher(
         QDBusConnection::sessionBus().asyncCall(call(pressHome ? "GoHome" : "Release"), kCallMs), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, reason] {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
         watcher->deleteLater();
-        if (hold_ == Hold::Releasing) finish(reason);
+        if (hold_ == Hold::Releasing) finish(releasing_);
     });
 }
 
@@ -156,5 +157,6 @@ void ExclusiveDisplay::onYielded(const QString &, const QString &, bool) {
 void ExclusiveDisplay::onYieldEnded(const QString &, bool resume) { emit yieldEnded(resume); }
 
 void ExclusiveDisplay::onEnded(const QString &reason) {
-    if (hold_ == Hold::Ours || hold_ == Hold::Releasing) finish(reason);
+    if (hold_ == Hold::Ours) finish(reason);
+    else if (hold_ == Hold::Releasing) finish(releasing_);
 }

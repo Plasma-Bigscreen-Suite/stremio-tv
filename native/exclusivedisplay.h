@@ -52,10 +52,12 @@ private:
     enum class Hold { None, Acquiring, Ours, Releasing };
     void look();
     void callAcquire();
+    // reason: what back() will say, whatever the service calls it.
     void giveBack(bool pressHome, const QString &reason = QStringLiteral("released"));
     void finish(const QString &reason);
     QTimer end_;
     Hold hold_ = Hold::None;
+    QString releasing_;           // the reason of giveBack()
     QString refusal_;             // what refused() says once the display is certainly back
     bool offered_ = false;
     bool cancelled_ = false;      // released before it was acquired

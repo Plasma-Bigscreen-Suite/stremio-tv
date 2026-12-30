@@ -23,7 +23,7 @@ public:
     static constexpr int kTick = 200;
 
     int protocol = 1;
-    bool greets = true;
+    bool busy = false;                   // it has another client
     bool starts = true;                  // a loaded film gets going by itself
     double length = 5400;
     QHash<QString, QString> refusals;    // command -> error, instead of doing it
@@ -36,7 +36,6 @@ public:
 
     // ---- what happened ----
     QList<QJsonObject> requests;
-    int clients = 0;
     double position = 0;
     QString state = QStringLiteral("idle");
 
@@ -121,8 +120,13 @@ private:
     void greet() {
         QLocalSocket *next = server_.nextPendingConnection();
         connect(next, &QLocalSocket::disconnected, next, &QObject::deleteLater);
+        // A client that hangs up ends its film.
+        connect(next, &QLocalSocket::disconnected, this, [this, next] {
+            if (client_ && client_ != next) return;
+            clock_.stop();
+            state = QStringLiteral("idle");
+        });
         client_ = next;
-        ++clients;
         buffer_.clear();
         connect(next, &QLocalSocket::readyRead, this, [this, next] {
             buffer_ += next->readAll();
@@ -132,7 +136,10 @@ private:
                 take(request);
             }
         });
-        if (!greets) return;
+        if (busy) {
+            tell({{"event", "refused"}, {"error", "busy"}, {"message", "another client is connected"}});
+            return;
+        }
         tell({{"event", "hello"}, {"player", "dvplayer"}, {"protocol", protocol}});
         tellState(QStringLiteral("idle"));
     }
