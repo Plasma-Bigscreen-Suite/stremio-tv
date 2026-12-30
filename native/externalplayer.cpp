@@ -14,6 +14,11 @@ constexpr double kJump = 2;
 QString trackType(const QVariantMap &track) { return track.value(QStringLiteral("type")).toString(); }
 QString trackId(const QVariantMap &track) { return track.value(QStringLiteral("id")).toString(); }
 
+// The external player opens addresses, and no files or other schemes. Such a title is libmpv's.
+bool takesAddress(const QString &url) {
+    return url.startsWith(QLatin1String("https://")) || url.startsWith(QLatin1String("http://"));
+}
+
 // "auto", "no" or a number, as the external player takes it.
 QJsonValue trackChoice(const QString &id) {
     bool number = false;
@@ -242,7 +247,7 @@ void ExternalPlayer::fileOpened(quint64 hook) {
     // It plays in the window: not while the desktop has no display.
     if (phase_ == Phase::Leaving) return;
     const int profile = dolbyVisionProfile(player_->ownProperty(QStringLiteral("track-list")).toList());
-    if (phase_ != Phase::Off || profile == 0 || !offered() || mode_ != QLatin1String("auto")) {
+    if (phase_ != Phase::Off || profile == 0 || !takesAddress(url_) || !offered() || mode_ != QLatin1String("auto")) {
         letFileGo();
         return;
     }
@@ -376,9 +381,9 @@ void ExternalPlayer::displayBack(const QString &reason) {
     // It went without a word before; or the service took it although the player still ran.
     if (phase_ == Phase::Loading || phase_ == Phase::Playing) cutOff();
     if (phase_ == Phase::Adrift) {
-        // Only a player that failed is replaced. Everything else (the television goes to sleep,
-        // the session is locked, somebody changed the terminal) leaves the film paused.
-        if (reason == QLatin1String("failed")) {
+        // A player that failed or was cut off (another terminal, the end of the session) is
+        // replaced. Everything else (sleep, a locked session) leaves the film paused.
+        if (QStringList{QStringLiteral("failed"), QStringLiteral("switched"), QStringLiteral("session")}.contains(reason)) {
             if (error_.isEmpty()) error_ = reason;
             phase_ = Phase::Returning;
         } else {

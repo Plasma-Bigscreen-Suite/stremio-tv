@@ -7,6 +7,7 @@
 #include <QDBusContext>
 #include <QDBusMessage>
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -108,6 +109,7 @@ public:
     }
     void start() {
         tell({{"event", "display-acquired"}, {"width", 3840}, {"height", 2160}, {"refresh", 23.976}});
+        tell({{"event", "video"}, {"container", "mkv"}, {"width", 3840}, {"height", 2160}});
         tell({{"event", "tracks"}, {"tracks", tracks}});
         tell({{"event", "duration"}, {"duration", length}});
         tell({{"event", "audio-output"}, {"driver", "alsa"}, {"format", "s32"}, {"channels", "7.1"}});
@@ -145,7 +147,7 @@ private:
     }
     void take(const QJsonObject &request) {
         static const QHash<QString, QStringList> kMembers{
-            {"load", {"url", "title", "start", "paused", "audio_track", "subtitle_track", "subtitle_delay", "audio_mode",
+            {"load", {"url", "fd", "title", "start", "paused", "audio_track", "subtitle_track", "subtitle_delay", "audio_mode",
                       "audio_device", "volume", "mute", "headers"}},
             {"play", {}}, {"pause", {}}, {"stop", {}}, {"seek", {"to", "by"}},
             {"set", {"audio_track", "subtitle_track", "subtitle_delay", "volume", "mute"}},
@@ -159,6 +161,7 @@ private:
         for (const QString &member : request.keys())
             if (member != QLatin1String("id") && member != QLatin1String("cmd") && !kMembers.value(command).contains(member))
                 error = QStringLiteral("bad-value");
+        if (error.isEmpty() && command == QLatin1String("load")) error = refusedAddress(request);
         if (!error.isEmpty()) {
             tell({{"id", request.value("id")}, {"ok", false}, {"error", error}, {"message", "no"}});
             return;
@@ -183,6 +186,14 @@ private:
         } else {
             end(QStringLiteral("stop"), QStringLiteral("client"));
         }
+    }
+    // Addresses, and files in the player's own folder. (A descriptor is never sent with a line here.)
+    static QString refusedAddress(const QJsonObject &load) {
+        const QString url = load.value("url").toString();
+        if (load.contains("fd")) return QStringLiteral("bad-file");
+        if (url.isEmpty()) return QStringLiteral("bad-value");
+        const bool taken = url.startsWith("http://") || url.startsWith("https://") || url.startsWith(QFileInfo(path()).path() + u'/');
+        return taken ? QString() : QStringLiteral("not-allowed");
     }
     void choose(const QString &type, const QJsonValue &choice) {
         if (choice.isUndefined() || choice.toString() == QLatin1String("auto")) return;
@@ -233,8 +244,7 @@ public:
     void yield(bool resume = true) {
         emit Yielded(QStringLiteral("y1"), QStringLiteral("glance"), resume);
         QTimer::singleShot(50, this, [this] {
-            // The service stops the player, which takes it for a client's wish.
-            player.end(QStringLiteral("stop"), QStringLiteral("client"));
+            player.end(QStringLiteral("stop"), QStringLiteral("signal"));
             player.hangUp();
             over(QStringLiteral("yield"));
         });

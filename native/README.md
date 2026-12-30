@@ -130,6 +130,7 @@ no setting for it.
 | Title | Service | *Settings → Dolby Vision* | Played by |
 | --- | --- | --- | --- |
 | not Dolby Vision | any | any | libmpv; the service is not asked |
+| Dolby Vision, not from an `http(s)` address | any | any | libmpv; the service is not asked |
 | Dolby Vision | not installed | (not shown) | libmpv |
 | Dolby Vision | there | Off | libmpv; the service is not asked |
 | Dolby Vision | there | Automatic (default) | the external player |
@@ -148,6 +149,10 @@ no setting for it.
   after a pause of 5 minutes. The film then stays paused in the player; play hands it over again,
   and when another application is done with the desktop the film goes on by itself, unless the
   viewer had paused it.
+- When the player is cut off (another terminal, the end of the desktop session) the film goes on in
+  the window from the last position known, as after any failure.
+- The external player opens `http://` and `https://` addresses. A title an add-on names in any other
+  way, a file of this machine for one, stays with libmpv.
 - An add-on's subtitle file, which the external player cannot take, moves the film into the
   window. Playback speed and subtitle size have no effect in the external player.
 - Surround passthrough is all or nothing there: it is used when the codec of the track that plays

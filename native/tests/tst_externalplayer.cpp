@@ -12,7 +12,9 @@
 #include <functional>
 
 namespace {
-const QString kDolbyVision = QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-dv5.mkv");
+const QString kDolbyFile = QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-dv5.mkv");
+// The same over HTTP, once the tests run.
+QString kDolbyVision;
 const QString kHdr10 = QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-hdr10.mkv");
 const QString kSdr = QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample.webm");
 
@@ -97,8 +99,11 @@ private slots:
         std::setlocale(LC_NUMERIC, "C");
         qunsetenv("STREMIO_TV_MPV_LOG");
         qputenv("STREMIO_TV_MPV_OPTIONS", "vo=null,ao=null");
-        QVERIFY(QFile::exists(kDolbyVision));
+        QVERIFY(QFile::exists(kDolbyFile));
+        files_ = std::make_unique<support::FileServer>();
+        kDolbyVision = files_->url(kDolbyFile);
     }
+    void cleanupTestCase() { files_.reset(); }
 
     // ---- who plays what ----
 
@@ -111,6 +116,8 @@ private slots:
         QTest::addColumn<bool>("external");
         QTest::addColumn<QString>("notice");
         QTest::newRow("Dolby Vision") << kDolbyVision << true << "" << "auto" << true << true << "";
+        // The external player takes no files.
+        QTest::newRow("a file") << kDolbyFile << true << "" << "auto" << false << false << "";
         QTest::newRow("HDR10") << kHdr10 << true << "" << "auto" << false << false << "";
         QTest::newRow("SDR") << kSdr << true << "" << "auto" << false << false << "";
         QTest::newRow("turned off") << kDolbyVision << true << "" << "off" << false << false << "";
@@ -501,7 +508,7 @@ private slots:
         Rig rig;
         rig.open(kDolbyVision);
         QVERIFY(rig.outside());
-        rig.display.player.end("stop", "client");
+        rig.display.player.end("stop", "signal");
         QTRY_COMPARE(rig.display.player.connected(), false);
         emit rig.display.Yielded("y1", "glance", true);
         rig.display.over("yield");
@@ -608,6 +615,13 @@ private slots:
             r.display.player.hangUp(); QTest::qWait(100); r.display.over("failed"); }) << "failed";
         QTest::newRow("it crashed, and nobody says so") << nothing << playing([](Rig &r) { r.display.player.hangUp(); }) << "failed";
         QTest::newRow("the service says so first") << nothing << playing([](Rig &r) { r.display.over("failed"); }) << "failed";
+        // Cut off at once: the film goes on from the last position known.
+        QTest::newRow("another terminal") << nothing << playing([](Rig &r) {
+            r.display.player.hangUp(); QTest::qWait(100); r.display.over("switched"); }) << "switched";
+        QTest::newRow("the session is gone") << nothing << playing([](Rig &r) {
+            r.display.player.hangUp(); r.display.over("session"); }) << "session";
+        QTest::newRow("the session is gone, with an error") << nothing << playing([](Rig &r) {
+            r.display.player.end("error", {}, "display-lost"); QTest::qWait(100); r.display.over("session"); }) << "display-lost";
         QTest::newRow("an endless line") << nothing << playing([](Rig &r) { r.display.player.write(QByteArray((1 << 20) + 1, 'x')); }) << "failed";
     }
     void failures() {
@@ -630,17 +644,17 @@ private slots:
         QCOMPARE(rig.loaded.count(), 1);
         QCOMPARE(rig.ended.count(), 0);
         QVERIFY(rig.get("duration").toDouble() < 100);
-        QVERIFY(rig.display.calls.contains("Release") || code == "failed");
+        QVERIFY(rig.display.calls.contains("Release") || QStringList({"failed", "switched", "session"}).contains(code));
         // The next file starts at its beginning, and is asked for again.
         rig.resumeAt = 0;
         rig.mpv.command({"stop"});
         QCOMPARE(rig.mpv.ownProperty("start").toString(), QStringLiteral("none"));
     }
 
-    // Everything but a failure leaves the film paused where it was.
+    // Everything but a failure and being cut off leaves the film paused where it was.
     void theDisplayWent_data() {
         QTest::addColumn<QString>("reason");
-        for (const char *reason : {"locked", "sleep", "switched", "idle", "limit", "session"}) QTest::newRow(reason) << reason;
+        for (const char *reason : {"locked", "sleep", "idle", "limit"}) QTest::newRow(reason) << reason;
     }
     void theDisplayWent() {
         QFETCH(QString, reason);
@@ -680,9 +694,9 @@ private slots:
     void nothingPlaysIt() {
         QTemporaryDir dir;
         const QString file = dir.filePath("film.mkv");
-        QVERIFY(QFile::copy(kDolbyVision, file));
+        QVERIFY(QFile::copy(kDolbyFile, file));
         Rig rig;
-        rig.open(file);
+        rig.open(files_->url(file));
         QVERIFY(rig.outside());
         QVERIFY(QFile::remove(file));
         rig.display.player.end("error", {}, "read-failed");
@@ -843,10 +857,8 @@ private slots:
         Rig rig;
         logged.clear();
         const auto before = qInstallMessageHandler(keepLog);
-        QTemporaryDir dir;
-        const QString file = dir.filePath("token-s3cret.mkv");
-        QFile::copy(kDolbyVision, file);
-        rig.open(file);
+        const QString url = kDolbyVision + "?key=token-s3cret";
+        rig.open(url);
         const bool played = rig.outside();
         rig.display.player.write("nonsense\n");
         rig.display.player.end("error", {}, "open-failed");
@@ -854,13 +866,16 @@ private slots:
         rig.mpv.command({"stop"});
         qInstallMessageHandler(before);
         QVERIFY(played && back);
-        QCOMPARE(rig.display.player.last("load").value("url").toString(), file);
+        QCOMPARE(rig.display.player.last("load").value("url").toString(), url);
         QVERIFY(!logged.filter("External player: open-failed").isEmpty());
         const auto told = logged.filter("External player");
         QVERIFY2(told.filter("s3cret").isEmpty(), qPrintable(told.join('\n')));
         // Nor does the page hear more than a code.
         QCOMPARE(rig.told("external-fallback"), QVariantList{"open-failed"});
     }
+
+private:
+    std::unique_ptr<support::FileServer> files_;
 };
 
 QTEST_GUILESS_MAIN(TestExternalPlayer)
