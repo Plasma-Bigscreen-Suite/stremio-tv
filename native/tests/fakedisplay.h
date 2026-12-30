@@ -226,7 +226,8 @@ public:
     void yield(bool resume = true) {
         emit Yielded(QStringLiteral("y1"), QStringLiteral("glance"), resume);
         QTimer::singleShot(50, this, [this] {
-            player.end(QStringLiteral("stop"), QStringLiteral("signal"));
+            // The service stops the player, which takes it for a client's wish.
+            player.end(QStringLiteral("stop"), QStringLiteral("client"));
             player.hangUp();
             over(QStringLiteral("yield"));
         });

@@ -499,7 +499,7 @@ private slots:
         Rig rig;
         rig.open(kDolbyVision);
         QVERIFY(rig.outside());
-        rig.display.player.end("stop", "signal");
+        rig.display.player.end("stop", "client");
         QTRY_COMPARE(rig.display.player.connected(), false);
         emit rig.display.Yielded("y1", "glance", true);
         rig.display.over("yield");
@@ -595,6 +595,8 @@ private slots:
         QTest::newRow("no picture") << Do([](Rig &r) { r.display.player.starts = false; }) << nothing << "timeout";
         QTest::newRow("cannot open") << Do([](Rig &r) { r.display.player.starts = false; })
             << Do([](Rig &r) { QTRY_COMPARE(r.loads(), 1); r.display.player.end("error", {}, "open-failed"); }) << "open-failed";
+        QTest::newRow("no picture, says the service") << Do([](Rig &r) { r.display.player.starts = false; })
+            << Do([](Rig &r) { QTRY_COMPARE(r.loads(), 1); r.display.over("failed"); }) << "failed";
         const auto playing = [](auto then) { return Do([then](Rig &r) { QVERIFY(r.outside()); then(r); }); };
         QTest::newRow("the display is lost") << nothing << playing([](Rig &r) { r.display.player.end("error", {}, "display-lost"); }) << "display-lost";
         QTest::newRow("an error without an event") << nothing << playing([](Rig &r) {

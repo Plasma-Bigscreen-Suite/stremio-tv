@@ -40,7 +40,7 @@ class ExternalPlayer : public QObject, private MpvStandIn {
 public:
     struct Times {
         int settle = 400;                // for the page to say where the film resumes
-        int start = 75 * 1000;           // until the first picture; the player gives up before
+        int start = 75 * 1000;           // until the first picture; the service gives up before
         int answer = 2 * 1000;           // for a play or a pause to show in its events
         int end = 10 * 1000;             // for the service to say why the display came back
         int pausedTooLong = 5 * 60 * 1000;
