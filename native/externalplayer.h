@@ -17,7 +17,8 @@
 //
 // Beside mpv's own properties the page hears of `exclusive-display` (the display is not the
 // desktop's), `external-fallback` (why libmpv plays instead) and `external-waiting` (why the film
-// stays paused), `external-next` (what prepare() found out), and of the end reason `closed` (the viewer left the film).
+// stays paused), `external-next` (what prepare() found out), and of the end reason `closed` (the
+// viewer left the film).
 
 #include <QElapsedTimer>
 #include <QObject>
@@ -49,8 +50,8 @@ public:
         int end = 10 * 1000;             // for the service to say why the display came back
         int pausedTooLong = 5 * 60 * 1000;
         int probe = 15 * 1000;           // for a look into the next film
-        int next = 2 * 1000;             // from the end of a film to the next one. The service waits
-                                         // 3 s for it, and settle comes on top
+        int next = 2 * 1000;             // from the end of a film to the next one. With settle on top
+                                         // it has to stay below the 3 s the display is kept
     };
     explicit ExternalPlayer(QObject *parent = nullptr) : ExternalPlayer(Times(), parent) {}
     explicit ExternalPlayer(Times times, QObject *parent = nullptr);

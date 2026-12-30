@@ -213,6 +213,7 @@ private slots:
         QCOMPARE(film.value("title").toString(), QStringLiteral("A Series · S01E02"));
         QCOMPARE(film.value("start").toDouble(), 2.0);
         QCOMPARE(film.value("paused").toBool(true), false);
+        QCOMPARE(film.value("require_dolby_vision"), QJsonValue(true));
         QCOMPARE(film.value("audio_track").toString(), QStringLiteral("auto"));
         QCOMPARE(film.value("subtitle_track").toString(), QStringLiteral("auto"));
         QCOMPARE(film.value("audio_device").toString(), QStringLiteral("alsa/hdmi:CARD=Test,DEV=0"));
@@ -439,16 +440,24 @@ private slots:
     void nextEpisode_data() {
         QTest::addColumn<bool>("seen");
         QTest::addColumn<bool>("paused");
-        QTest::newRow("at the end") << true << false;
-        QTest::newRow("in the middle") << false << false;
-        QTest::newRow("while paused") << false << true;
+        QTest::addColumn<bool>("mode");
+        QTest::addColumn<bool>("anew");
+        QTest::newRow("at the end") << true << false << false << false;
+        QTest::newRow("in the middle") << false << false << false << false;
+        QTest::newRow("while paused") << false << true << false << false;
+        QTest::newRow("another frame rate") << true << false << true << false;
+        QTest::newRow("another frame rate, set up anew") << true << false << true << true;
     }
     void nextEpisode() {
         QFETCH(bool, seen);
         QFETCH(bool, paused);
+        QFETCH(bool, mode);
+        QFETCH(bool, anew);
         auto times = quick();
         times.settle = 400;
         Rig rig(times);
+        rig.display.player.setsMode = mode;
+        rig.display.player.setsUpAnew = anew;
         rig.open(kDolbyVision);
         QVERIFY(rig.outside());
         rig.mpv.setOption("aid", "2");
@@ -469,6 +478,7 @@ private slots:
             QTRY_COMPARE(rig.ended.count(), 1);
             QCOMPARE(rig.ended.at(0).at(0).toString(), QStringLiteral("eof"));
             QVERIFY(rig.get("exclusive-display").toBool());
+            QVERIFY(player.held && player.state == "idle");
             QVERIFY(rig.get("time-pos").toDouble() >= 5390);
             QVERIFY(!rig.mpv.audioOpen());
         }
@@ -477,7 +487,7 @@ private slots:
         QCOMPARE(rig.loads(), 1);
         // What still comes from the film before says nothing about this one.
         player.tellPosition();
-        player.tellState("paused");
+        player.tell({{"event", "state"}, {"state", "paused"}, {"display", true}, {"buffering", false}, {"position", 5390}});
         player.key("KEY_UP");
         QTRY_COMPARE(rig.keys.count(), 1);
         QCOMPARE(rig.get("time-pos").toDouble(), 0.0);
@@ -490,8 +500,14 @@ private slots:
         QCOMPARE(film.value("start").toDouble(), 0.0);
         QCOMPARE(film.value("paused").toBool(true), false);
         QCOMPARE(film.value("audio_track").toString(), QStringLiteral("auto"));
+        QCOMPARE(film.value("require_dolby_vision"), QJsonValue(true));
         QVERIFY(rig.outside());
         QTRY_VERIFY(rig.get("time-pos").toDouble() > 0);
+        // The display is acquired for each film, which is no news for anybody here.
+        QCOMPARE(rig.loaded.count(), 2);
+        QCOMPARE(rig.told("exclusive-display").size(), 2);
+        QCOMPARE(rig.told("external-waiting"), QVariantList());
+        if (!paused) QVERIFY(!rig.told("pause").contains(QVariant(true)));
         QVERIFY(rig.get("time-pos").toDouble() < 60);
         // One hand-over for both, and the choices for the next film never reached this one.
         QCOMPARE(rig.display.calls, QStringList{"Acquire stremio {}"});
@@ -530,12 +546,16 @@ private slots:
         QVERIFY(rig.outside());
         const bool fits = prepared.startsWith(kDolbyVision);
         QCOMPARE(rig.prepare(prepared), fits);
+        QElapsedTimer since;
+        since.start();
         rig.display.player.end("eof");
         QTRY_COMPARE(rig.ended.count(), 1);
         QCOMPARE(rig.get("exclusive-display").toBool(), fits);
         if (off) rig.external.setMode("off");
         rig.open(next);
         QTRY_COMPARE(rig.display.calls, (QStringList{"Acquire stremio {}", "Release"}));
+        // At once, and not when the time for a next film has run out.
+        QVERIFY(since.elapsed() < 1500);
         if (plays) QVERIFY(rig.inside());
         else QTRY_COMPARE(rig.ended.last().at(0).toString(), QStringLiteral("error"));
         QCOMPARE(rig.loads(), 1);
@@ -632,6 +652,10 @@ private slots:
         for (const bool seen : {true, false}) {
             const auto row = [seen](const char *name) { return QByteArray(name) + (seen ? ", at the end" : ", in the middle"); };
             QTest::newRow(row("not Dolby Vision")) << Do([](Rig &r) { r.display.player.profile = 0; }) << nothing << seen << "not-dolby-vision";
+            QTest::newRow(row("not Dolby Vision, says the end of it")) << Do([](Rig &r) { r.display.player.starts = false; })
+                << Do([](Rig &r) { QTRY_COMPARE(r.loads(), 2); r.display.player.end("error", {}, "not-dolby-vision"); }) << seen << "not-dolby-vision";
+            QTest::newRow(row("no picture, says the player")) << Do([](Rig &r) { r.display.player.starts = false; })
+                << Do([](Rig &r) { QTRY_COMPARE(r.loads(), 2); r.display.player.end("error", {}, "no-picture"); }) << seen << "no-picture";
             QTest::newRow(row("refused")) << Do([](Rig &r) { r.display.player.refusals.insert("load", "open-failed"); }) << nothing << seen << "open-failed";
             QTest::newRow(row("cannot open")) << Do([](Rig &r) { r.display.player.starts = false; })
                 << Do([](Rig &r) { QTRY_COMPARE(r.loads(), 2); r.display.player.end("error", {}, "open-failed"); }) << seen << "open-failed";
@@ -674,7 +698,13 @@ private slots:
     }
 
     // Home, before the external player has the next film: that one waits, at its beginning.
+    void homeBetweenTwoFilms_data() {
+        QTest::addColumn<bool>("seen");
+        QTest::newRow("over the black") << true;
+        QTest::newRow("over the film before") << false;
+    }
     void homeBetweenTwoFilms() {
+        QFETCH(bool, seen);
         auto times = quick();
         times.settle = 800;
         Rig rig(times);
@@ -682,6 +712,10 @@ private slots:
         QVERIFY(rig.outside());
         const QString next = kDolbyVision + "?episode=2";
         QVERIFY(rig.prepare(next));
+        if (seen) {
+            rig.display.player.end("eof");
+            QTRY_COMPARE(rig.ended.count(), 1);
+        }
         rig.open(next);
         QTRY_COMPARE(rig.loaded.count(), 2);
         rig.display.player.home();
@@ -693,6 +727,39 @@ private slots:
         QCOMPARE(rig.loads(), 2);
         QCOMPARE(rig.display.player.last("load").value("url").toString(), next);
         QCOMPARE(rig.display.player.last("load").value("start").toDouble(), 0.0);
+    }
+
+    // Back at that moment leaves the next film; no end of a film comes that would say so.
+    void backBetweenTwoFilms_data() {
+        QTest::addColumn<QString>("key");
+        QTest::newRow("Back") << "KEY_BACK";
+        QTest::newRow("Escape") << "KEY_ESC";
+    }
+    void backBetweenTwoFilms() {
+        QFETCH(QString, key);
+        auto times = quick();
+        times.settle = 800;
+        Rig rig(times);
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        const QString next = kDolbyVision + "?episode=2";
+        QVERIFY(rig.prepare(next));
+        rig.display.player.end("eof");
+        QTRY_COMPARE(rig.ended.count(), 1);
+        rig.open(next);
+        QTRY_COMPARE(rig.loaded.count(), 2);
+        rig.display.player.key(key, true);
+        rig.display.player.giveBack();
+        QTRY_COMPARE(rig.ended.count(), 2);
+        QCOMPARE(rig.ended.at(1).at(0).toString(), QStringLiteral("closed"));
+        QCOMPARE(rig.display.calls.last(), QStringLiteral("Release"));
+        QCOMPARE(rig.loads(), 1);
+    }
+
+    // The display is kept for 3 s: the page and the settling have to fit in.
+    void inTime() {
+        const ExternalPlayer::Times times;
+        QVERIFY(times.next + times.settle <= 2500);
     }
 
     // ---- the desktop is needed ----
@@ -871,6 +938,9 @@ private slots:
         QTest::newRow("another client") << Do([](Rig &r) { r.display.player.busy = true; }) << nothing << "it has another client";
         QTest::newRow("another protocol") << Do([](Rig &r) { r.display.player.protocol = 2; }) << nothing << "another protocol";
         QTest::newRow("the film is refused") << Do([](Rig &r) { r.display.player.refusals.insert("load", "bad-value"); }) << nothing << "bad-value";
+        QTest::newRow("not Dolby Vision") << Do([](Rig &r) { r.display.player.profile = 0; }) << nothing << "not-dolby-vision";
+        QTest::newRow("no picture, says the player") << Do([](Rig &r) { r.display.player.starts = false; })
+            << Do([](Rig &r) { QTRY_COMPARE(r.loads(), 1); r.display.player.end("error", {}, "no-picture"); }) << "no-picture";
         QTest::newRow("no picture") << Do([](Rig &r) { r.display.player.starts = false; }) << nothing << "timeout";
         QTest::newRow("cannot open") << Do([](Rig &r) { r.display.player.starts = false; })
             << Do([](Rig &r) { QTRY_COMPARE(r.loads(), 1); r.display.player.end("error", {}, "open-failed"); }) << "open-failed";

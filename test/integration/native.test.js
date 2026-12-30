@@ -933,6 +933,7 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     tell('eof');
     await check('Dolby Vision: not Dolby Vision after all, the episode starts in the window', !!await inTheWindow() && requests('load').length === 9
       && (await label()).startsWith('S01E02') && !!await toast('Dolby Vision is not available right now. Playing without it.'));
+    await check('Dolby Vision: every film was loaded as one that has to be Dolby Vision', requests('load').every((r) => r.require_dolby_vision === true));
     tell('profile 5');
     await page.evaluate(async () => (await import('./js/player.js')).closePlayer());
 

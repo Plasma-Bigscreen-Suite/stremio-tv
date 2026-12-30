@@ -28,6 +28,8 @@ public:
     bool starts = true;                  // a loaded film gets going by itself
     double length = 5400;
     int profile = 5;                     // Dolby Vision, as it finds the stream; 0 without
+    bool setsMode = false;               // the next film has another resolution or rate
+    bool setsUpAnew = false;             // and the driver wants the display to go back for that
     QHash<QString, QString> refusals;    // command -> error, instead of doing it
     QJsonArray tracks{
         QJsonObject{{"id", 1}, {"type", "video"}, {"codec", "hevc"}, {"selected", true}},
@@ -39,6 +41,7 @@ public:
     // ---- what happened ----
     QList<QJsonObject> requests;
     double position = 0;
+    bool held = false;                   // it has the display, for a film or for black
     QString state = QStringLiteral("idle");
 
     FakeDvPlayer() {
@@ -75,7 +78,7 @@ public:
     }
     void tellState(const QString &next, bool buffering = false) {
         state = next;
-        tell({{"event", "state"}, {"state", next}, {"display", next != QLatin1String("idle") && next != QLatin1String("yielded")},
+        tell({{"event", "state"}, {"state", next}, {"display", held},
               {"buffering", buffering}, {"position", position}});
     }
     void tellPosition() { tell({{"event", "position"}, {"position", position}}); }
@@ -95,23 +98,36 @@ public:
             tell({{"event", "error"}, {"error", error}, {"message", message}});
         }
         tell(event);
-        tell({{"event", "display-released"}, {"restored", true}, {"how", "console"}});
-        if (reason != QLatin1String("replaced")) tellState(QStringLiteral("idle"));
+        if (reason == QLatin1String("replaced")) return;
+        // After the end of a film it stays black in Dolby Vision, for a moment.
+        if (reason == QLatin1String("eof")) tellState(QStringLiteral("idle"));
+        else giveBack();
         emit filmOver();
+    }
+    void giveBack(const QString &next = QStringLiteral("idle")) {
+        if (std::exchange(held, false)) tell({{"event", "display-released"}, {"restored", true}, {"how", "console"}});
+        tellState(next);
     }
     void home() {
         clock_.stop();
         key(QStringLiteral("KEY_HOMEPAGE"), true);
-        tellState(QStringLiteral("yielded"));
+        // Without a film there is nothing it could take up again.
+        giveBack(state == QLatin1String("idle") ? state : QStringLiteral("yielded"));
     }
     void hangUp() {
         clock_.stop();
+        held = false;
         state = QStringLiteral("idle");
         if (client_) client_->disconnectFromServer();
     }
     void start() {
-        tell({{"event", "video"}, {"codec", "hevc"}, {"container", "mkv"}, {"width", 3840}, {"height", 2160}, {"dolby_vision_profile", profile}});
-        tell({{"event", "display-acquired"}, {"width", 3840}, {"height", 2160}, {"refresh", 23.976}});
+        tell({{"event", "video"}, {"codec", "hevc"}, {"container", "mkv"}, {"width", 3840}, {"height", 2160}, {"dolby_vision_profile", profile},
+              {"dolby_vision", profile > 0}});
+        if (profile == 0 && dolbyOnly_) return end(QStringLiteral("error"), {}, QStringLiteral("not-dolby-vision"));
+        if (held && setsUpAnew) giveBack(QStringLiteral("loading"));
+        tell({{"event", "display-acquired"}, {"width", 3840}, {"height", 2160}, {"refresh", setsMode ? 25.0 : 23.976},
+              {"kept", held}, {"mode_set", !held || setsMode}});
+        held = true;
         tell({{"event", "tracks"}, {"tracks", tracks}});
         tell({{"event", "duration"}, {"duration", length}});
         tell({{"event", "audio-output"}, {"driver", "alsa"}, {"format", "s32"}, {"channels", "7.1"}});
@@ -129,6 +145,7 @@ private:
             if (client_ && client_ != next) return;
             clock_.stop();
             state = QStringLiteral("idle");
+            held = false;
         });
         client_ = next;
         buffer_.clear();
@@ -150,7 +167,7 @@ private:
     void take(const QJsonObject &request) {
         static const QHash<QString, QStringList> kMembers{
             {"load", {"url", "fd", "title", "start", "paused", "audio_track", "subtitle_track", "subtitle_delay", "audio_mode",
-                      "audio_device", "volume", "mute", "headers"}},
+                      "audio_device", "volume", "mute", "headers", "require_dolby_vision"}},
             {"play", {}}, {"pause", {}}, {"stop", {}}, {"seek", {"to", "by"}},
             {"set", {"audio_track", "subtitle_track", "subtitle_delay", "volume", "mute"}},
         };
@@ -170,10 +187,9 @@ private:
         }
         tell({{"id", request.value("id")}, {"ok", true}});
         if (command == QLatin1String("load")) {
-            if (state != QLatin1String("idle")) {
-                tellState(QStringLiteral("stopping"));
-                end(QStringLiteral("replaced"), QStringLiteral("client"));
-            }
+            // The film before ends at once, and the display stays.
+            if (state != QLatin1String("idle")) end(QStringLiteral("replaced"), QStringLiteral("client"));
+            dolbyOnly_ = request.value("require_dolby_vision").toBool(true);
             position = request.value("start").toDouble();
             paused_ = request.value("paused").toBool();
             choose(QStringLiteral("audio"), request.value("audio_track"));
@@ -216,6 +232,7 @@ private:
     QByteArray buffer_;
     QTimer clock_;
     bool paused_ = false;
+    bool dolbyOnly_ = true;
 
 signals:
     void asked(const QJsonObject &request);
@@ -239,12 +256,13 @@ public:
         bus_.registerObject(QStringLiteral("/org/bigscreen/ExclusiveDisplay"), this,
                             QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals);
         if (present) appear();
-        // No film for 3 s: a display without one is black.
+        // No film for 3 s: both the player and the service give up waiting.
         idle_.setSingleShot(true);
         idle_.setInterval(3000);
         connect(&player, &FakeDvPlayer::filmOver, &idle_, qOverload<>(&QTimer::start));
         connect(&idle_, &QTimer::timeout, this, [this] {
             if (!active || player.state != QLatin1String("idle")) return;
+            player.giveBack();
             player.hangUp();
             over(QStringLiteral("idle"));
         });

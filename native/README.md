@@ -164,9 +164,12 @@ no setting for it.
   | *Settings → Dolby Vision* was turned Off, or an add-on's subtitle file moved the film into the window | goes back, or is back already |
   | turns out not to be Dolby Vision in the external player, or fails there | goes back; the episode goes on in the window from its beginning, with a line on the screen |
 
-  At the end of the file the page has 2 s to open the next film, of the 3 s after which the service
-  takes the display back. Between two films `dvplayer` itself still restores the display's state and
-  sets it again, so whether the TV stays in Dolby Vision without a re-sync is up to that program.
+  The external player keeps the TV in Dolby Vision between the two and shows black meanwhile. After
+  the end of a file it does so for 3 s; the page has 2 s of them to open the next film, and without a
+  verified one the display goes back at once. Its `display-acquired` comes for every film and
+  means nothing here.
+- Every `load` says `require_dolby_vision`: the external player looks at the stream itself and
+  refuses what is not Dolby Vision (`not-dolby-vision`), also for the first film.
 - When the player is cut off (another terminal, the end of the desktop session) the film goes on in
   the window from the last position known, as after any failure.
 - The external player opens `http://` and `https://` addresses. A title an add-on names in any other

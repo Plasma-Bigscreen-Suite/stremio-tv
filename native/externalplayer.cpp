@@ -394,7 +394,8 @@ bool ExternalPlayer::nextFits() const {
     return (phase_ == Phase::Playing || phase_ == Phase::Between) && next_.dolbyVisionProfile > 0 && mode_ == QLatin1String("auto");
 }
 
-// The end of a film whose successor fits. The page hears of it at once, saves what it saves at
+// The end of a film whose successor fits: the external player shows black in Dolby Vision for 3 s,
+// and goes on from there with the next `load`. The page hears of it at once, saves what it saves at
 // the end of a film and opens the next one.
 void ExternalPlayer::awaitNext() {
     position_ = position();
@@ -443,6 +444,8 @@ void ExternalPlayer::load() {
         {"start", position_}, {"paused", paused_},
         {"audio_track", trackChoice(audio_)}, {"subtitle_track", trackChoice(subtitle_)},
         {"audio_mode", passesThroughSound(tracks_, audio_, codecs) ? "passthrough" : "auto"},
+        // Whatever was found out here: it looks for itself, and refuses what is not.
+        {"require_dolby_vision", true},
     };
     if (device != QLatin1String("auto")) film.insert(QStringLiteral("audio_device"), device);
     loaded_ = true;
@@ -530,17 +533,15 @@ void ExternalPlayer::fail(const QString &code) {
 
 void ExternalPlayer::onEvent(const QString &event, const QJsonObject &body) {
     if (old_ && event != QLatin1String("key")) {
-        // It ends or is replaced. Home still means Home; the next film starts with `loading`.
-        const QString state = event == QLatin1String("state") ? body.value(event).toString() : QString();
-        if (state == QLatin1String("yielded")) suspend(true);
-        else if (state == QLatin1String("loading")) old_ = false;
+        // It ends or is replaced; the next film starts with `loading`.
+        if (event == QLatin1String("state") && body.value(event).toString() == QLatin1String("loading")) old_ = false;
         return;
     }
     if (event == QLatin1String("state")) {
         onState(body);
     } else if (event == QLatin1String("video")) {
-        // It looks at the stream itself, before it touches the display.
-        if (body.value(QStringLiteral("dolby_vision_profile")).toInt(-1) == 0) fail(QStringLiteral("not-dolby-vision"));
+        // What it found in the stream itself. A refusal follows: no need to wait for that.
+        if (!body.value(QStringLiteral("dolby_vision")).toBool(true)) fail(QStringLiteral("not-dolby-vision"));
     } else if (event == QLatin1String("position")) {
         setPosition(body.value(QStringLiteral("position")).toDouble());
     } else if (event == QLatin1String("duration")) {
@@ -630,6 +631,12 @@ void ExternalPlayer::onKey(const QJsonObject &body) {
     };
     const QString name = kNames.value(body.value(QStringLiteral("key")).toString());
     const QString action = body.value(QStringLiteral("action")).toString();
+    // Before it has the next film, over black or the last moments of the one before: then no
+    // end of a film tells of these two.
+    if (old_ && !loaded_ && action == QLatin1String("down")) {
+        if (body.value(QStringLiteral("key")).toString() == QLatin1String("KEY_HOMEPAGE")) return suspend(true);
+        if (name == QLatin1String("GoBack") || name == QLatin1String("Escape")) return leave(QStringLiteral("closed"));
+    }
     if (name.isEmpty() || action == QLatin1String("up") || body.value(QStringLiteral("handled")).toBool()) return;
     emit keyPressed(name, action == QLatin1String("repeat"));
 }
