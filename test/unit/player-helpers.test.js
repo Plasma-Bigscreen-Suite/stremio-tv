@@ -57,6 +57,35 @@ test('the HDR setting goes to the shell; one without HDR output is left alone', 
   } finally { delete globalThis.window; }
 });
 
+test('the Dolby Vision setting goes to a shell that has a player for it', async () => {
+  const { applyDolbyVisionMode, dolbyVisionOffered, DOLBY_VISION_MODES } = await import('../../ui/js/mpv-video.js');
+  assert.deepEqual(DOLBY_VISION_MODES.map((m) => m.label), ['Automatic', 'Off']);
+  const told = [];
+  globalThis.window = {};
+  try {
+    assert.equal(dolbyVisionOffered(), false);
+    window.shell = {};
+    assert.equal(dolbyVisionOffered(), false);
+    applyDolbyVisionMode({ dolbyVision: 'auto' });
+    window.shell = { setDolbyVisionMode: (m) => told.push(m), dolbyVisionOffered: () => false };
+    assert.equal(dolbyVisionOffered(), false);
+    window.shell.dolbyVisionOffered = () => true;
+    assert.equal(dolbyVisionOffered(), true);
+    applyDolbyVisionMode({ dolbyVision: 'off' });
+    assert.deepEqual(told, ['off']);
+  } finally { delete globalThis.window; }
+});
+
+test('why Dolby Vision does not play is one short line, whatever the reason', async () => {
+  const { dolbyVisionNotice } = await import('../../ui/js/mpv-video.js');
+  assert.match(dolbyVisionNotice('subtitle-file'), /subtitle/);
+  assert.match(dolbyVisionNotice('Yielded'), /stays paused/);
+  assert.equal(dolbyVisionNotice('Locked'), dolbyVisionNotice('Yielded'));
+  for (const code of ['Busy', 'open-failed', 'no connection']) {
+    assert.equal(dolbyVisionNotice(code), 'Dolby Vision is not available right now. Playing without it.');
+  }
+});
+
 test('the range label says what the stream has and how it is shown', async () => {
   const { rangeLabel } = await import('../../ui/js/mpv-video.js');
   const surface = { depth: 10, transfer: 'pq', primaries: 'bt.2020', maxLuminance: 1000, maxCll: 900 };

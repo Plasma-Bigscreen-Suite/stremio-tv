@@ -36,6 +36,22 @@ export function applyHdrMode(settings) {
   window.shell.setHdrMode?.(settings.hdrMode);
 }
 
+// Settings → Dolby Vision, where the box has a player that takes the whole display for it. The
+// shell picks that player by itself, per file; to the page it is the same mpv.
+export const DOLBY_VISION_MODES = HDR_MODES;
+export function dolbyVisionOffered() {
+  return !!window.shell?.dolbyVisionOffered?.();
+}
+export function applyDolbyVisionMode(settings) {
+  window.shell.setDolbyVisionMode?.(settings.dolbyVision);
+}
+// Why a Dolby Vision title plays without it, or stays paused, from the shell's code.
+export function dolbyVisionNotice(code) {
+  if (code === 'subtitle-file') return 'This subtitle needs the built-in player. Playing without Dolby Vision.';
+  if (code === 'Yielded' || code === 'Locked') return 'The TV screen is in use. The film stays paused.';
+  return 'Dolby Vision is not available right now. Playing without it.';
+}
+
 // The dynamic range, for the stats panel's resolution line: what the stream has and how it is
 // shown. `d` is shell.videoDiagnostics(); a shell without it leaves mpv's transfer function.
 export function rangeLabel(d, gamma) {
@@ -102,6 +118,9 @@ export class MpvVideo extends EventTarget {
     this._longStall = false;    // buffering for more than STALL_RELEASE_MS
     this._stallTimer = null;
     this._letGo = false;        // another app gets the device, until play()
+    // The film has the whole display to itself, outside this window: what
+    // becomes of the window (focus, visibility) says nothing about it.
+    this.ownsDisplay = false;
     this._unsubscribe = [
       this.mpv.onProperty((name, value) => this._onProperty(name, value)),
       this.mpv.onFileLoaded(() => this._onFileLoaded()),
@@ -276,6 +295,12 @@ export class MpvVideo extends EventTarget {
     switch (name) {
       case 'pause':
         this.paused = !!value;
+        // Paused or resumed with the remote, past play() and pause().
+        if (this.ownsDisplay) {
+          this._userPaused = this.paused;
+          if (!value) this._letGo = false;
+          this._updateAudioRelease();
+        }
         this._emit(value ? 'pause' : 'play');
         if (!value && this._loaded && !this._buffering) this._emit('playing');
         break;
@@ -330,6 +355,14 @@ export class MpvVideo extends EventTarget {
         if (this._releasedAid !== null && !(value && value.format)) break;
         this.audioOut = value && typeof value === 'object' ? value : null;
         break;
+      case 'exclusive-display':
+        this.ownsDisplay = !!value;
+        this._emit('displaychange');
+        break;
+      case 'external-fallback':
+      case 'external-waiting':
+        this.dispatchEvent(new CustomEvent('notice', { detail: dolbyVisionNotice(value) }));
+        break;
       case 'current-ao':
         if (this._releasedAid !== null && !value) break;
         this.currentAo = value || '';
@@ -355,6 +388,8 @@ export class MpvVideo extends EventTarget {
     } else if (reason === 'error') {
       this.error = { message: error };
       this._emit('error');
+    } else if (reason === 'closed') {
+      this._emit('closed');
     }
   }
 }

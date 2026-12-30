@@ -20,7 +20,7 @@ import { Storage } from './storage.js';
 import { el, toast, formatTime, pickerModal, hasOpenModal, closeAllModals } from './ui.js';
 import { getSubtitles } from './addons.js';
 import {
-  MpvVideo, nativeMpvAvailable, applyAudioOutput, applyHdrMode, pauseBurstsSupported, trackLabel, audioTrackDetails, audioOutputSummary,
+  MpvVideo, nativeMpvAvailable, applyAudioOutput, applyHdrMode, applyDolbyVisionMode, pauseBurstsSupported, trackLabel, audioTrackDetails, audioOutputSummary,
 } from './mpv-video.js';
 import { iconSvg } from './icons.js';
 import { createStatsPanel } from './stats.js';
@@ -157,6 +157,7 @@ export function openPlayer(ctx) {
     const settings = Storage.getSettings();
     applyAudioOutput(video.mpv, settings);
     applyHdrMode(settings);
+    applyDolbyVisionMode(settings);
     if (settings.passthroughPause === 'bursts') {
       pauseBurstsSupported(video.mpv).then((ok) => { video.pauseBursts = ok; });
     }
@@ -185,6 +186,9 @@ export function openPlayer(ctx) {
     else closePlayer();
   });
   video.addEventListener('error', () => fail('This stream could not be played'));
+  // Left with the remote while the film had the display to itself.
+  video.addEventListener('closed', () => closePlayer());
+  video.addEventListener('notice', (e) => toast(e.detail));
 
   // Keep the display awake only while playing (main process powerSaveBlocker).
   const notifyPlayback = () => window.shell?.setPlaybackActive?.(!video.paused && !video.ended);
@@ -206,6 +210,7 @@ export function openPlayer(ctx) {
   // (silence, or the Dolby/DTS pause signal on passthrough) leaves the app
   // now in front without sound.
   s.pauseForBackground = () => {
+    if (video.ownsDisplay) return;
     if (!video.paused && !video.ended) {
       video.pause();
       refreshPlayButton();
@@ -214,6 +219,10 @@ export function openPlayer(ctx) {
     }
     video.releaseAudioForBackground?.();
   };
+  // Back in the window with the film paused: the controls stay up, as after any pause.
+  video.addEventListener('displaychange', () => {
+    if (!video.ownsDisplay && video.paused && !hasOpenModal()) setMode('controls');
+  });
   s.onVisibility = () => { if (document.hidden) s.pauseForBackground(); };
   window.addEventListener('blur', s.pauseForBackground);
   document.addEventListener('visibilitychange', s.onVisibility);

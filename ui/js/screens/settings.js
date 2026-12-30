@@ -3,7 +3,9 @@
 import { el, toast, pickerModal, confirmModal } from '../ui.js';
 import { Storage } from '../storage.js';
 import { oskPrompt } from '../keyboard.js';
-import { nativeMpvAvailable, HDR_MODES, PASSTHROUGH_PRESETS, pauseBurstsSupported } from '../mpv-video.js';
+import {
+  nativeMpvAvailable, HDR_MODES, DOLBY_VISION_MODES, dolbyVisionOffered, PASSTHROUGH_PRESETS, pauseBurstsSupported,
+} from '../mpv-video.js';
 import { haAvailable, statusText } from '../homeassistant.js';
 import { icon } from '../icons.js';
 import { castSummary } from './castmore.js';
@@ -172,6 +174,25 @@ export async function render({ router }) {
         }
       },
       { attrs: { 'data-setting': 'hdr' } }
+    );
+  }
+
+  // Dolby Vision (only where the box has the external player)
+  if (dolbyVisionOffered()) {
+    const mode = DOLBY_VISION_MODES.find((m) => m.value === settings.dolbyVision) || DOLBY_VISION_MODES[0];
+    settingItem(
+      'Dolby Vision',
+      `${mode.label}. Automatic plays Dolby Vision titles in a player that takes over the whole screen; ` +
+        'with Off they are shown like other HDR titles.',
+      async () => {
+        const chosen = await pickerModal('Dolby Vision', DOLBY_VISION_MODES, { selectedValue: mode.value });
+        if (chosen !== null) {
+          Storage.setSettings({ dolbyVision: chosen });
+          toast('Applies from the next video you play');
+          router.refresh();
+        }
+      },
+      { attrs: { 'data-setting': 'dolby-vision' } }
     );
   }
 

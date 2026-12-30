@@ -121,6 +121,7 @@ export const DEFAULT_SETTINGS = {
   audioDevice: 'auto',     // mpv audio-device, e.g. alsa/hdmi:CARD=PCH,DEV=0
   audioPassthrough: '',    // mpv audio-spdif codec list; '' = decode to PCM
   passthroughPause: 'close', // while paused: close the output | 'bursts' (Dolby/DTS pause signal, patched mpv)
+  dolbyVision: 'auto',     // Dolby Vision titles: auto (through the box's external player, where it has one) | off (as HDR)
   hdrMode: 'auto',         // HDR titles: auto (as HDR where TV and desktop can) | off (converted to SDR)
   // Home Assistant over MQTT (native shell only); off until turned on.
   haEnabled: false,

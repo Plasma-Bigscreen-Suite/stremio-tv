@@ -13,7 +13,7 @@
 // an audio track selected, closed by aid=no a moment later, like mpv's `current-ao`; set
 // state.aoStuck and it does not close.
 module.exports = function installFakeNativeShell(options) {
-  const subs = { prop: new Set(), loaded: new Set(), end: new Set() };
+  const subs = { prop: new Set(), loaded: new Set(), end: new Set(), key: new Set() };
   const on = (set) => (cb) => { set.add(cb); return () => set.delete(cb); };
   const emit = (set, ...args) => set.forEach((cb) => { try { cb(...args); } catch (e) { console.error(e); } });
   const state = { pause: false, time: 0, duration: 0, file: '', timer: null, loadTimer: null };
@@ -130,6 +130,7 @@ module.exports = function installFakeNativeShell(options) {
       if (name === 'track-list') state.tracks = value;
       emit(subs.prop, name, value);
     },
+    key: (key, repeat = false) => emit(subs.key, key, repeat),
     // The file ends the way mpv reports it: eof, error (with mpv's message), stop ...
     end: (reason, error = '') => {
       clearInterval(state.timer);
@@ -212,6 +213,11 @@ module.exports = function installFakeNativeShell(options) {
     // Settings → HDR video, as the UI last said; and what a test says became of the stream.
     setHdrMode: (mode) => { state.hdrMode = mode; log.push(['hdrMode', mode]); },
     videoDiagnostics: () => state.video,
+    // The external Dolby Vision player: there once a test sets state.dolbyVision. What it does
+    // arrives like mpv's own events (window.__fakeMpv.emit and .end), its keys through .key.
+    setDolbyVisionMode: (mode) => { log.push(['dolbyVisionMode', mode]); },
+    dolbyVisionOffered: () => !!state.dolbyVision,
+    onRemoteKey: on(subs.key),
     mpv,
     homeAssistant,
     bridge: options?.bridge ? {
