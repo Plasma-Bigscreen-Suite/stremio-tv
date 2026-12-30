@@ -22,6 +22,9 @@ browser-based UI tests.
 | `hdrsurface.*` | the HDR surface: a 10-bit BT.2020 PQ Wayland subsurface beneath the window, with its own render thread |
 | `mpvrenderer.h` | which of libmpv's two renderers a render context draws with |
 | `dynamicrange.*` | what a stream is (SDR, HDR10, HLG, Dolby Vision profile) and the luminances the HDR surface is described with |
+| `externalplayer.*` | Dolby Vision through the external player: stands in for libmpv behind `MpvController` while that has the display |
+| `exclusivedisplay.*` | client of `org.bigscreen.ExclusiveDisplay`, the session service that hands over the display |
+| `dvplayerlink.*` | the connection to the external player's control socket |
 | `shellbridge.*` | `window.shell`: subtitle fetch, clipboard, quit, screensaver inhibit, update request |
 | `mpris.*` | MPRIS player on the session bus: state from the UI, position from libmpv, controls through the control hook's renderer path |
 | `homeassistant.*` | `shell.homeAssistant`: MQTT link to Home Assistant (libmosquitto), discovery, last will, commands |
@@ -69,8 +72,9 @@ Three levels, each run by `native/dev/run-tests.sh <level>` inside the dev conta
 - `component`: the other `native/tests/tst_*.cpp` programs, one class each against fake
   peers: the D-Bus endpoint on a private bus, the phone setup page over 127.0.0.1, the Home
   Assistant link against a real Mosquitto and a fake broker, the shell bridge with a fake
-  screensaver, libmpv with `vo=null`, and the HDR surface on a small compositor inside the
-  test (`fakecompositor.h`).
+  screensaver, libmpv with `vo=null`, the HDR surface on a small compositor inside the test
+  (`fakecompositor.h`), and Dolby Vision against a display service and an external player that
+  speak the real protocols (`fakedisplay.h`; the integration level runs them as `fake-display`).
 - `integration` (default): `test/integration/native.test.js` launches the real binary on
   headless Weston, attaches over Chromium's remote debugging protocol, and drives it with
   remote keys against the mock addon. It checks playback through mpv's own properties:
@@ -115,6 +119,41 @@ everything where one of these is missing, are drawn in the window as before.
 - The render API has `gpu-next` since client API 2.7, which no mpv release has yet: the Flatpak
   pins a commit. On an older libmpv profiles 5 and 10 stay in the window. There their colours are
   wrong, as they are with *HDR video* off or without HDR.
+
+## Dolby Vision through the external player
+
+A desktop cannot send Dolby Vision to the TV. `dvplayer`, a separate program, can, when it has the
+whole display to itself; the session service `org.bigscreen.ExclusiveDisplay` hands the display
+over and takes it back. Where that service is not installed nothing here is ever used and there is
+no setting for it.
+
+| Title | Service | *Settings → Dolby Vision* | Played by |
+| --- | --- | --- | --- |
+| not Dolby Vision | any | any | libmpv; the service is not asked |
+| Dolby Vision | not installed | (not shown) | libmpv |
+| Dolby Vision | there | Off | libmpv; the service is not asked |
+| Dolby Vision | there | Automatic (default) | the external player |
+| Dolby Vision | refuses, or the player fails | Automatic | libmpv, where the film was, with a line on the screen (none for `Unsupported`) |
+
+- What counts is the stream's own Dolby Vision configuration record, as mpv reports it
+  (`dolby-vision-profile`), never a file name. libmpv opens the file and is held in its
+  `on_preloaded` hook, before anything is decoded, until the display is ours or refused.
+- `ExternalPlayer` stands in for libmpv behind `MpvController`: commands, options, properties and
+  events of the page, MPRIS and the control hook go through it and mean what they always do. The
+  page knows one thing more, `exclusive-display`: while it is true the window's focus and
+  visibility say nothing about the film. All playback logic stays in the page.
+- The external player reads the remote. What it does itself (play, seek, Back) arrives as events;
+  the keys it has no use for go through the page's normal key handling (`shell.onRemoteKey`).
+- The display goes back when the film ends, on Home, when another application asks for it, and
+  after a pause of 5 minutes. The film then stays paused in the player; play hands it over again,
+  and when another application is done with the desktop the film goes on by itself, unless the
+  viewer had paused it.
+- An add-on's subtitle file, which the external player cannot take, moves the film into the
+  window. Playback speed and subtitle size have no effect in the external player.
+- Surround passthrough is all or nothing there: it is used when the codec of the track that plays
+  is among the ones picked in Settings.
+- The stream's address can hold credentials. It goes over the player's private socket and into no
+  log; of the player's error messages only the code is kept.
 
 ## Audio passthrough (Atmos/DTS) checklist
 
