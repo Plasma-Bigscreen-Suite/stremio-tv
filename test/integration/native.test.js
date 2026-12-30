@@ -508,6 +508,7 @@ flow('native shell end to end', async ({ check, cleanup }) => {
 
   // ---- HDR titles leave the window for a surface beneath it; the page stays on top ----
   await hdrChecks();
+  await dolbyVisionChecks();
 
   // ---- Settings: native audio options ----
   await page.evaluate(() => document.querySelector('[data-screen="settings"]').focus());
@@ -767,6 +768,145 @@ flow('native shell end to end', async ({ check, cleanup }) => {
       delete lib['movie:mock:hdr'];
       localStorage.setItem('stv.library', JSON.stringify(lib));
     });
+  }
+
+  // Dolby Vision through the external player: the real binary against a display service and a
+  // player that speak the real protocols (native/tests/fakedisplay.h) in a process of their own.
+  // No display changes hands here: the window stays in front, so its focus is taken by hand.
+  async function dolbyVisionChecks() {
+    const row = '.screen:not(.hidden) [data-setting="dolby-vision"]';
+    const settings = async () => {
+      await page.evaluate(() => window.stremioTV.router.show('settings'));
+      await page.waitForSelector('.screen:not(.hidden) [data-setting="hdr"]');
+      await page.waitForTimeout(300);
+    };
+    await settings();
+    await check('Dolby Vision: no setting on a machine without the player', (await page.count(row)) === 0);
+    await shot('16-settings-without-dolby-vision');
+
+    const fake = spawn(path.join(path.dirname(BIN), 'tests', 'fake-display'), [], { stdio: ['pipe', 'pipe', 'inherit'] });
+    cleanup(() => fake.kill());
+    const heard = [];
+    let rest = '';
+    fake.stdout.on('data', (d) => {
+      const lines = (rest + d).split('\n');
+      rest = lines.pop();
+      heard.push(...lines.map((l) => JSON.parse(l)));
+    });
+    const tell = (line) => fake.stdin.write(line + '\n');
+    const calls = () => heard.filter((h) => h.call).map((h) => h.call.split(' ')[0]);
+    const requests = (cmd) => heard.filter((h) => h.request?.cmd === cmd).map((h) => h.request);
+    await check('Dolby Vision: the display service is there', !!await waitFor(() => heard.some((h) => h.ready))
+      && !!await waitFor(() => page.evaluate(() => window.shell.dolbyVisionOffered())));
+    await settings();
+    await check('Dolby Vision: and its setting', (await page.text(row)).startsWith('Dolby VisionAutomatic.'), await page.text(row));
+    await shot('17-settings-dolby-vision');
+
+    const secret = 'token-s3cret';
+    const open = () => page.evaluate(async (url) => {
+      (await import('./js/player.js')).openPlayer({ url, meta: { type: 'movie', id: 'mock:dv', name: 'Dolby title' }, streamTitle: 'Dolby Vision sample', resumeTime: 6 });
+    }, `${mockAddon.BASE}/sample-dv5.mkv?key=${secret}`);
+    const taken = (n) => waitFor(async () => requests('load').length === n && (await mpvGet('exclusive-display')) && !(await mpvGet('seeking'))
+      && (await mpvGet('time-pos')) > 6, { timeout: 25000 });
+    const desktop = () => waitFor(async () => !(await mpvGet('exclusive-display')), { timeout: 8000 });
+    const paused = (want) => waitFor(async () => (await mpvGet('pause')) === want, { timeout: 5000 });
+    const toast = (text) => waitFor(async () => (await page.evaluate(() => document.getElementById('toast-root').textContent)).includes(text), { timeout: 8000 });
+    const dbus = (dest, object, member, ...args) => new Promise((resolve) => {
+      execFile('dbus-send', ['--session', '--print-reply', '--reply-timeout=25000', `--dest=${dest}`, object, member, ...args],
+        (error, output) => resolve(String(output)));
+    });
+    const media = async () => {
+      const out = await dbus('io.github.shreyasajj.StremioTV.Control', '/io/github/shreyasajj/StremioTV/Control',
+        'io.github.shreyasajj.StremioTV.Control.Execute', 'string:' + JSON.stringify({ id: randomUUID(), command: 'get_state' }));
+      return JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1)).result.media;
+    };
+    const MPRIS = ['org.mpris.MediaPlayer2.io.github.shreyasajj.StremioTV', '/org/mpris/MediaPlayer2'];
+    const mpris = (name) => dbus(...MPRIS, 'org.freedesktop.DBus.Properties.Get', 'string:org.mpris.MediaPlayer2.Player', `string:${name}`);
+
+    // The hand-over.
+    await open();
+    await check('Dolby Vision: the external player gets the film', !!await taken(1), JSON.stringify(heard.slice(-5)));
+    const film = requests('load')[0] || {};
+    await check('Dolby Vision: with its address, its title and where it was left', film.url?.endsWith(secret) && film.title === 'Dolby title'
+      && film.start === 6, JSON.stringify({ ...film, url: '' }));
+    await check('Dolby Vision: libmpv has let go of it', !!await waitFor(() => mpvGet('idle-active')));
+
+    // Everybody else goes on seeing the one player.
+    const state = await waitFor(async () => { const m = await media(); return m.exclusive_display && m.state === 'playing' && m.audio_open ? m : null; });
+    await check('Dolby Vision: the control hook reports the film and the display', state?.title === 'Dolby title' && state.content_id === 'mock:dv',
+      JSON.stringify(await media()));
+    await check('Dolby Vision: MPRIS goes on', /"Playing"/.test(await mpris('PlaybackStatus')) && /"Dolby title"/.test(await mpris('Metadata'))
+      && Number(/int64 (\d+)/.exec(await mpris('Position'))?.[1]) > 6e6, await mpris('Position'));
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.waitForTimeout(500);
+    await check('Dolby Vision: losing the focus does not pause it', (await mpvGet('pause')) === false && requests('pause').length === 0);
+    await dbus(...MPRIS, 'org.mpris.MediaPlayer2.Player.Pause');
+    await check('Dolby Vision: MPRIS pauses it', !!await waitFor(() => requests('pause').length === 1) && !!await paused(true)
+      && !!await waitFor(async () => /"Paused"/.test(await mpris('PlaybackStatus'))));
+    await dbus(...MPRIS, 'org.mpris.MediaPlayer2.Player.Play');
+    await check('Dolby Vision: and resumes it', !!await waitFor(() => requests('play').length === 1) && !!await paused(false));
+    await dbus(...MPRIS, 'org.mpris.MediaPlayer2.Player.Seek', 'int64:120000000');
+    await check('Dolby Vision: and seeks', !!await waitFor(() => requests('seek').some((r) => r.to > 125)) && !!await waitFor(async () => (await mpvGet('time-pos')) > 125));
+
+    // The remote, which the external player reads.
+    tell('pause');
+    await check('Dolby Vision: a pause with the remote is seen', !!await waitFor(async () => (await media()).state === 'paused'));
+    tell('play');
+    await check('Dolby Vision: and a play', !!await waitFor(async () => (await media()).state === 'playing'));
+    const seeks = requests('seek').length;
+    tell('key KEY_FASTFORWARD');
+    await check('Dolby Vision: a key it has no use for comes to the page', !!await waitFor(() => requests('seek').length === seeks + 1));
+
+    // Another application needs the desktop for a while.
+    const before = await mpvGet('time-pos');
+    tell('yield');
+    await check('Dolby Vision: the film waits while another application has the desktop', !!await desktop() && !!await paused(true)
+      && (await playerClass('show-controls')) && (await media()).state === 'paused' && !('exclusive_display' in await media()));
+    tell('endyield');
+    await check('Dolby Vision: and goes on by itself afterwards', !!await taken(2) && !!await paused(false)
+      && requests('load')[1].start >= before - 1, `${before} -> ${requests('load')[1]?.start}`);
+    tell('home');
+    await check('Dolby Vision: Home pauses it and shows Home', !!await desktop() && !!await waitFor(() => calls().includes('GoHome')) && !!await paused(true));
+    await page.evaluate(() => { document.querySelector('.player-btn[data-nav-default]').focus(); });
+    await key('Enter');
+    await check('Dolby Vision: Play takes it up again', !!await taken(3));
+
+    // It gives up: the application plays on from there.
+    await page.evaluate(() => window.shell.mpv.command('seek', 6.5, 'absolute'));
+    await waitFor(async () => (await mpvGet('time-pos')) < 9);
+    tell('error display-lost');
+    await check('Dolby Vision: when it fails the film goes on in the window', !!await desktop()
+      && !!await waitFor(async () => (await mpvGet('idle-active')) === false && (await mpvGet('time-pos')) >= 6), String(await mpvGet('time-pos')));
+    await check('Dolby Vision: and one line says so', !!await toast('Dolby Vision is not available right now. Playing without it.'));
+
+    // Left with the remote.
+    await open();
+    await check('Dolby Vision: the next film is handed over again', !!await taken(4));
+    tell('back');
+    await check('Dolby Vision: Back in the film closes the player', !!await waitFor(() => playerClass('hidden')) && !!await desktop());
+    await open();
+    await check('Dolby Vision: once more', !!await taken(5));
+    tell('key KEY_STOP');
+    await check('Dolby Vision: so does Stop', !!await waitFor(() => playerClass('hidden')) && !!await desktop());
+
+    // Off, and other titles: nobody is asked.
+    const acquired = calls().filter((c) => c === 'Acquire').length;
+    await page.evaluate(() => window.stremioTV.Storage.setSettings({ dolbyVision: 'off' }));
+    await open();
+    await check('Dolby Vision: off, it plays in the application', !!await waitFor(async () => (await mpvGet('idle-active')) === false
+      && (await mpvGet('time-pos')) >= 6, { timeout: 25000 }) && calls().filter((c) => c === 'Acquire').length === acquired);
+    await page.evaluate(async () => {
+      (await import('./js/player.js')).closePlayer();
+      window.stremioTV.Storage.setSettings({ dolbyVision: 'auto' });
+    });
+    await check('Dolby Vision: the address is in no log', !appLog.some((l) => l.includes(secret)), appLog.find((l) => l.includes(secret))?.replaceAll(secret, '***'));
+    await page.evaluate(() => {
+      const lib = JSON.parse(localStorage.getItem('stv.library') || '{}');
+      delete lib['movie:mock:dv'];
+      localStorage.setItem('stv.library', JSON.stringify(lib));
+    });
+    fake.stdin.end();
+    await check('Dolby Vision: without the service the setting is gone too', !!await waitFor(() => page.evaluate(() => !window.shell.dolbyVisionOffered())));
   }
 
   // A second launch, on X11 this time, with the settings the first one stored: it plays
