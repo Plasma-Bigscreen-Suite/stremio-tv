@@ -388,6 +388,12 @@ function createServer({ streamDelayMs = 0, metaDelayMs = 0, castDelayMs = 0, cas
     if (/^\/stream\/(movie|series)\/(.+)\.json$/.test(p)) {
       // Real stream addons (AIOStreams) often take seconds to answer.
       if (streamDelayMs) await new Promise((r) => setTimeout(r, streamDelayMs));
+      // A series in Dolby Vision, but for its third episode.
+      const dolby = /^\/stream\/series\/mock:dvseries:1:(\d)\.json$/.exec(p);
+      if (dolby) {
+        const file = dolby[1] === '3' ? 'sample.webm' : 'sample-dv5-long.mkv';
+        return json(res, { streams: [{ name: 'Mock DV', url: `${BASE}/${file}?episode=${dolby[1]}`, behaviorHints: { bingeGroup: 'mock-dv' } }] });
+      }
       return json(res, {
         streams: [
           { name: 'Mock HD', title: 'Sample stream 720p\nmock-server', url: `${BASE}/sample.webm`, behaviorHints: { bingeGroup: 'mock-hd' } },

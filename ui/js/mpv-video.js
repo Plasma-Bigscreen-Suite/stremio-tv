@@ -122,6 +122,7 @@ export class MpvVideo extends EventTarget {
     // The film has the whole display to itself, outside this window: what
     // becomes of the window (focus, visibility) says nothing about it.
     this.ownsDisplay = false;
+    this._next = null;          // prepareNext(): { url, answer }
     this._unsubscribe = [
       this.mpv.onProperty((name, value) => this._onProperty(name, value)),
       this.mpv.onFileLoaded(() => this._onFileLoaded()),
@@ -194,13 +195,25 @@ export class MpvVideo extends EventTarget {
     this._updateAudioRelease();
   }
 
-  destroy() {
+  // While the film has the display: looks into the stream that comes after it. Resolves to true
+  // when that can follow without the display going back to the desktop first.
+  prepareNext(url) {
+    return new Promise((answer) => {
+      this._next = { url, answer };
+      window.shell.prepareNext(url);
+    });
+  }
+
+  // keepDisplay: the stream of prepareNext() is opened right after this.
+  destroy({ keepDisplay = false } = {}) {
     clearTimeout(this._stallTimer);
     this._unsubscribe.forEach((off) => off());
     this._unsubscribe = [];
     this._src = '';
-    this.mpv.command('stop');
-    this.mpv.set('pause', false);
+    if (!keepDisplay) {
+      this.mpv.command('stop');
+      this.mpv.set('pause', false);
+    }
     document.documentElement.classList.remove('native-video-playing');
     window.shell.setVideoLayer?.(false);
   }
@@ -360,6 +373,9 @@ export class MpvVideo extends EventTarget {
         this.ownsDisplay = !!value;
         this._emit('displaychange');
         break;
+      case 'external-next':
+        if (value.url === this._next?.url) this._next.answer(!!value.dolbyVision);
+        break;
       case 'external-fallback':
       case 'external-waiting':
         this.dispatchEvent(new CustomEvent('notice', { detail: dolbyVisionNotice(name, value) }));
@@ -383,6 +399,8 @@ export class MpvVideo extends EventTarget {
   _onEndFile(reason, error) {
     if (!this._src) return;
     if (reason === 'eof') {
+      // Of the film before, when this one follows it without a pause.
+      if (!this._loaded) return;
       this.ended = true;
       this.paused = true;
       this._emit('ended');

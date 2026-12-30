@@ -889,6 +889,53 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     tell('key KEY_STOP');
     await check('Dolby Vision: so does Stop', !!await waitFor(() => playerClass('hidden')) && !!await desktop());
 
+    // One episode after the other. The next one stays in the external player only when its own
+    // stream is Dolby Vision.
+    await page.evaluate(() => {
+      window.__nextAnswers = [];
+      window.shell.mpv.onProperty((name, value) => { if (name === 'external-next') window.__nextAnswers.push(value); });
+    });
+    const episode = (n) => page.evaluate(async (number) => {
+      const videos = [1, 2, 3].map((e) => ({ id: `mock:dvseries:1:${e}`, season: 1, episode: e, title: `Episode ${e}`, released: '2020-01-01T00:00:00.000Z' }));
+      const meta = { type: 'series', id: 'mock:dvseries', name: 'Dolby Series', videos };
+      await (await import('./js/streams.js')).playFlow(meta, videos[number - 1], { preferBinge: 'mock-dv' });
+    }, n);
+    const outside = (n) => waitFor(async () => requests('load').length === n && (await mpvGet('exclusive-display')) && !(await mpvGet('seeking'))
+      && (await mpvGet('time-pos')) > 0 && (await mpvGet('duration')) === 5400, { timeout: 25000 });
+    // Near the end of an episode: whether number next was looked into, with that answer.
+    const nearTheEnd = async (next, dolbyVision) => {
+      await page.evaluate(() => window.shell.mpv.command('seek', 5350, 'absolute'));
+      return !!await waitFor(() => page.evaluate(([n, want]) => window.__nextAnswers.at(-1)?.url.endsWith(`episode=${n}`)
+        && window.__nextAnswers.at(-1).dolbyVision === want, [next, dolbyVision]), { timeout: 25000 });
+    };
+    const inTheWindow = () => waitFor(async () => !(await mpvGet('exclusive-display')) && (await mpvGet('idle-active')) === false
+      && (await mpvGet('time-pos')) > 0, { timeout: 25000 });
+    const label = () => page.evaluate(() => document.querySelector('#player-root .pl-sub')?.textContent || '');
+    await episode(1);
+    await check('Dolby Vision: an episode is handed over', !!await outside(6));
+    await check('Dolby Vision: before its end the next one is looked into', await nearTheEnd(2, true));
+    const handOvers = calls().length;
+    tell('eof');
+    await check('Dolby Vision: the next episode follows', !!await outside(7) && requests('load')[6].url.endsWith('episode=2')
+      && requests('load')[6].title.includes('S01E02') && (await label()).startsWith('S01E02'), JSON.stringify(requests('load').at(-1)));
+    await check('Dolby Vision: and the display stays', calls().length === handOvers, calls().slice(handOvers).join());
+    const seenEpisode = await page.evaluate(() => JSON.parse(localStorage.getItem('stv.watched') || '{}')['series:mock:dvseries']?.['mock:dvseries:1:1']);
+    await check('Dolby Vision: the finished episode is saved as watched', seenEpisode?.done === true, JSON.stringify(seenEpisode));
+    await check('Dolby Vision: MPRIS shows the new one', !!await waitFor(async () => /S01E02/.test(await mpris('Metadata')) && /"Playing"/.test(await mpris('PlaybackStatus'))));
+    await check('Dolby Vision: an episode without it is recognised', await nearTheEnd(3, false));
+    tell('eof');
+    await check('Dolby Vision: it plays in the window instead', !!await inTheWindow() && requests('load').length === 7
+      && calls().slice(handOvers).join() === 'Release' && (await label()).startsWith('S01E03'), calls().slice(handOvers).join());
+    await episode(1);
+    await check('Dolby Vision: an episode once more', !!await outside(8) && await nearTheEnd(2, true));
+    tell('profile 0');
+    await page.evaluate(() => { document.getElementById('toast-root').innerHTML = ''; });
+    tell('eof');
+    await check('Dolby Vision: not Dolby Vision after all, the episode starts in the window', !!await inTheWindow() && requests('load').length === 9
+      && (await label()).startsWith('S01E02') && !!await toast('Dolby Vision is not available right now. Playing without it.'));
+    tell('profile 5');
+    await page.evaluate(async () => (await import('./js/player.js')).closePlayer());
+
     // Off, and other titles: nobody is asked.
     const acquired = calls().filter((c) => c === 'Acquire').length;
     await page.evaluate(() => window.stremioTV.Storage.setSettings({ dolbyVision: 'off' }));
@@ -903,6 +950,7 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await page.evaluate(() => {
       const lib = JSON.parse(localStorage.getItem('stv.library') || '{}');
       delete lib['movie:mock:dv'];
+      delete lib['series:mock:dvseries'];
       localStorage.setItem('stv.library', JSON.stringify(lib));
     });
     fake.stdin.end();

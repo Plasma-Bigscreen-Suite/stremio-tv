@@ -188,6 +188,38 @@ test('paused and resumed with the remote: the sound comes back like after play()
   assert.equal(video.ownsDisplay, false);
 });
 
+test('looks into the next film, and leaves the display to it', async () => {
+  const { mpv, video } = await player({ ao: 'alsa', format: 's16' });
+  const asked = [];
+  const commands = [];
+  window.shell.prepareNext = (url) => asked.push(url);
+  mpv.command = (...args) => commands.push(args[0]);
+  mpv.report('external-next', { url: 'http://a.example/0.mkv', dolbyVision: true });
+  for (const [url, dolbyVision] of [['http://a.example/2.mkv', true], ['http://a.example/3.mkv', false]]) {
+    const answer = video.prepareNext(url);
+    mpv.report('external-next', { url: 'http://a.example/other.mkv', dolbyVision: !dolbyVision });
+    mpv.report('external-next', { url, dolbyVision });
+    assert.equal(await answer, dolbyVision);
+  }
+  assert.deepEqual(asked, ['http://a.example/2.mkv', 'http://a.example/3.mkv']);
+  const sets = mpv.sets.length;
+  video.destroy({ keepDisplay: true });
+  assert.deepEqual(commands, []);
+  assert.equal(mpv.sets.length, sets);
+});
+
+test('the end of the film before does not end the one that follows it', async () => {
+  const { mpv, video } = await player({ ao: 'alsa', format: 's16' }, { load: false });
+  let ended = 0;
+  video.addEventListener('ended', () => ended++);
+  mpv.end('eof');
+  assert.equal(ended, 0);
+  mpv.load();
+  await later(10);
+  mpv.end('eof');
+  assert.equal(ended, 1);
+});
+
 test('says when the display changes hands, why, and that the viewer left', async () => {
   const { mpv, video } = await player({ ao: 'alsa', format: 's16' });
   const heard = [];

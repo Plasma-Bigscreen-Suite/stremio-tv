@@ -37,29 +37,36 @@ function streamLabel(addon, stream) {
 // whose dialogs would later pop up over the video.
 let activeFlow = null;
 
+// The stream of the same kind as the one before (binge groups), if there is one.
+const bingeMatch = (streams, group) => streams.find(({ stream }) =>
+  stream.behaviorHints?.bingeGroup && stream.behaviorHints.bingeGroup === group && resolveStreamUrl(stream));
+
 // Entry point. meta required; video required for series (null for movies).
 // slowUrl: a stream that was just too slow to watch; the list marks it.
 // continued: the viewer is switching streams mid-title, not starting it.
-export async function playFlow(meta, video, { resumeTime, preferBinge, hint, slowUrl, continued } = {}) {
+// found: what getStreams answered for this video a moment ago.
+export async function playFlow(meta, video, { resumeTime, preferBinge, hint, slowUrl, continued, found } = {}) {
   if (activeFlow) return {status: 'busy'};
   const flow = (activeFlow = { cancelled: false, ctrl: new AbortController() });
   const finish = () => { if (activeFlow === flow) activeFlow = null; };
   const cancel = () => { flow.cancelled = true; flow.ctrl.abort(); finish(); };
 
   const targetId = video ? video.id : meta.id;
-  const loading = openLoadingModal('Finding streams…', cancel);
-  let result;
-  try {
-    result = await getStreams(meta.type, targetId, { signal: flow.ctrl.signal });
-  } catch (e) {
-    if (flow.cancelled) return;
+  let result = found;
+  if (!result) {
+    const loading = openLoadingModal('Finding streams…', cancel);
+    try {
+      result = await getStreams(meta.type, targetId, { signal: flow.ctrl.signal });
+    } catch (e) {
+      if (flow.cancelled) return;
+      loading.close();
+      finish();
+      toast('Could not fetch streams: ' + e.message, 'error');
+      return {status: 'stream_error'};
+    }
+    if (flow.cancelled) return; // user backed out while we were waiting
     loading.close();
-    finish();
-    toast('Could not fetch streams: ' + e.message, 'error');
-    return {status: 'stream_error'};
   }
-  if (flow.cancelled) return; // user backed out while we were waiting
-  loading.close();
   const { streams, errors } = result;
   errors.forEach(({ addon }) => toast(`${addon.manifest.name}: stream request failed`, 'error'));
 
@@ -71,8 +78,7 @@ export async function playFlow(meta, video, { resumeTime, preferBinge, hint, slo
 
   // Binge continue: if we know the previous stream's bingeGroup, auto-pick.
   if (preferBinge) {
-    const match = streams.find(({ stream }) =>
-      stream.behaviorHints?.bingeGroup && stream.behaviorHints.bingeGroup === preferBinge && resolveStreamUrl(stream));
+    const match = bingeMatch(streams, preferBinge);
     if (match) {
       finish();
       startPlayback(meta, video, match, { resumeTime });
@@ -170,7 +176,13 @@ function play(meta, video, source, { resumeTime, onFail, continued } = {}) {
     source,
     resumeTime,
     nextVideo: nextVideoOf(meta, video),
-    onNext: (nextVideo) => playFlow(meta, nextVideo, { preferBinge: source.bingeGroup }),
+    onNext: (nextVideo, found) => playFlow(meta, nextVideo, { preferBinge: source.bingeGroup, found }),
+    // The search of onNext ahead of time. url: the stream it will pick by itself, if any.
+    findNext: source.bingeGroup ? async (nextVideo, signal) => {
+      const found = await getStreams(meta.type, nextVideo.id, { signal });
+      const match = bingeMatch(found.streams, source.bingeGroup);
+      return { found, url: match ? resolveStreamUrl(match.stream) : null };
+    } : null,
     onSwitchStream: (time, hint, slowUrl) => playFlow(meta, video, { resumeTime: time, hint, slowUrl, continued: true }),
     onFail,
     continued,

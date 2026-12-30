@@ -679,6 +679,106 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
     await fake('end', 'eof');
     await page.waitForTimeout(200);
     await check('Dolby Vision: the end goes on to the next episode', (await page.evaluate(() => window.__next)) === 'mock:next');
+
+    // ---- one episode after the other, without giving the display back in between ----
+    const log = () => page.evaluate(() => window.__mpvLog.map((l) => (l[0] === 'set' ? 'set' : l[1] === 'loadfile' || l[0] === 'prepareNext' ? `${l[0] === 'prepareNext' ? 'prepare' : 'load'}` : l[1])).filter((l) => ['stop', 'load', 'prepare'].includes(l)).join());
+    const setting = (value) => page.evaluate((v) => window.stremioTV.Storage.setSettings({ dolbyVision: v }), value);
+    const episode = async (n) => {
+      await page.evaluate(async (number) => {
+        const { getMeta } = await import('./js/addons.js');
+        const meta = await getMeta('series', 'mock:series1');
+        await (await import('./js/streams.js')).playFlow(meta, meta.videos[number - 1], { preferBinge: 'mock-hd' });
+      }, n);
+      await page.waitForTimeout(700);
+      await fake('emit', 'exclusive-display', true);
+      await page.evaluate(() => { window.__mpvLog.length = 0; });
+    };
+    const label = () => page.evaluate(() => document.querySelector('#player-root .pl-sub')?.textContent.slice(0, 6) || '');
+    const until = (what) => page.waitForFunction((w) => window.__mpvLog.some((l) => l[0] === w || l[1] === w), what, { timeout: 5000 }).then(() => true, () => false);
+    const answer = (dolbyVision) => page.evaluate((d) => window.__fakeMpv.emit('external-next', { url: window.__mpvLog.findLast((l) => l[0] === 'prepareNext')[1], dolbyVision: d }), dolbyVision);
+    const pressNext = () => page.evaluate(() => [...document.querySelectorAll('#player-root .player-btn')].find((b) => b.textContent.includes('Next episode')).click());
+    const leave = () => page.evaluate(async () => (await import('./js/player.js')).closePlayer());
+    const watched = (n) => page.evaluate((id) => JSON.parse(localStorage.getItem('stv.watched') || '{}')['series:mock:series1']?.[id], `mock:series1:1:${n}`);
+    await setting('auto');
+
+    await episode(1);
+    await page.waitForTimeout(600);
+    await check('next episode: nobody looks for it in the middle of a film', (await log()) === '', await log());
+    await page.evaluate(() => window.shell.mpv.command('seek', 1700, 'absolute'));
+    await check('next episode: near the end it is found and looked into, unseen', (await until('prepareNext')) && (await modalCount()) === 0);
+    await answer(true);
+    await page.waitForTimeout(600);
+    await check('next episode: once', (await log()) === 'prepare', await log());
+    await fake('end', 'eof');
+    await page.waitForTimeout(200);
+    await check('next episode: it follows at the end, and the display is kept', (await log()) === 'prepare,load' && (await modalCount()) === 0
+      && (await label()) === 'S01E02', `${await log()} ${await label()}`);
+    await check('next episode: the finished one is saved as seen', (await watched(1))?.done === true && (await watched(1)).time >= 1700, JSON.stringify(await watched(1)));
+    await fake('emit', 'exclusive-display', true);
+    await page.waitForTimeout(600);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.waitForTimeout(100);
+    await check('next episode: it has the display as well', !(await paused()));
+
+    // The button, long before anything is prepared: the film goes on until the answer is there.
+    await page.evaluate(() => { window.__mpvLog.length = 0; });
+    await pressNext();
+    await pressNext();
+    await page.waitForTimeout(300);
+    await check('next episode: the button waits for the answer, with the film running', (await log()) === '' && (await playerOpen()) && (await label()) === 'S01E02');
+    await until('prepareNext');
+    await answer(true);
+    await page.waitForTimeout(200);
+    await check('next episode: then it follows', (await log()) === 'prepare,load' && (await label()) === 'S01E03', `${await log()} ${await label()}`);
+    await leave();
+
+    await episode(1);
+    await pressNext();
+    await until('prepareNext');
+    await answer(false);
+    await page.waitForTimeout(200);
+    await check('next episode: one that is not Dolby Vision gives the display back first', (await log()) === 'prepare,stop,load' && (await label()) === 'S01E02',
+      `${await log()} ${await label()}`);
+    await leave();
+
+    await episode(1);
+    await pressNext();
+    await until('prepareNext');
+    const asked = Date.now();
+    await page.waitForFunction(() => window.__mpvLog.some((l) => l[1] === 'stop'), undefined, { timeout: 15000 }).catch(() => {});
+    await check('next episode: without an answer it gives the display back after a while', Date.now() - asked > 5000 && (await until('loadfile'))
+      && (await log()) === 'prepare,stop,load', `${Date.now() - asked} ms ${await log()}`);
+    await leave();
+
+    // The film is over before the answer: the shell gave the display back by itself.
+    await episode(1);
+    await page.evaluate(() => window.shell.mpv.command('seek', 1700, 'absolute'));
+    await until('prepareNext');
+    await fake('emit', 'exclusive-display', false);
+    await fake('end', 'eof');
+    await page.waitForTimeout(300);
+    await check('next episode: known too late, it starts as in the window', (await modalText()).includes('Finding streams'), await modalText());
+    await until('loadfile');
+    await page.waitForTimeout(200);
+    await check('next episode: and plays', (await log()) === 'prepare,stop,load' && (await label()) === 'S01E02', `${await log()} ${await label()}`);
+    await leave();
+
+    // Turned off during the film, and left while the button was waiting.
+    await episode(1);
+    await setting('off');
+    await pressNext();
+    await page.waitForTimeout(300);
+    await check('next episode: with the setting Off nothing is prepared', (await log()) === 'stop' && (await modalText()).includes('Finding streams'), await log());
+    await until('loadfile');
+    await leave();
+    await setting('auto');
+    await episode(1);
+    await pressNext();
+    await until('prepareNext');
+    await leave();
+    await answer(true);
+    await page.waitForTimeout(300);
+    await check('next episode: Stop while it waits is the end of it', (await log()) === 'prepare,stop' && !(await playerOpen()), await log());
   }
 
   // ---- Settings → Passthrough pause: Dolby/DTS pause signal (patched mpv) ----

@@ -217,6 +217,8 @@ module.exports = function installFakeNativeShell(options) {
     // arrives like mpv's own events (window.__fakeMpv.emit and .end), its keys through .key.
     setDolbyVisionMode: (mode) => { log.push(['dolbyVisionMode', mode]); },
     dolbyVisionOffered: () => !!state.dolbyVision,
+    // The answer is a test's: window.__fakeMpv.emit('external-next', { url, dolbyVision }).
+    prepareNext: (url) => { log.push(['prepareNext', url]); },
     onRemoteKey: on(subs.key),
     mpv,
     homeAssistant,
