@@ -78,11 +78,11 @@ test('the Dolby Vision setting goes to a shell that has a player for it', async 
 
 test('why Dolby Vision does not play is one short line, whatever the reason', async () => {
   const { dolbyVisionNotice } = await import('../../ui/js/mpv-video.js');
-  assert.match(dolbyVisionNotice('subtitle-file'), /subtitle/);
-  assert.match(dolbyVisionNotice('Yielded'), /stays paused/);
-  assert.equal(dolbyVisionNotice('Locked'), dolbyVisionNotice('Yielded'));
-  for (const code of ['Busy', 'open-failed', 'no connection']) {
-    assert.equal(dolbyVisionNotice(code), 'Dolby Vision is not available right now. Playing without it.');
+  assert.match(dolbyVisionNotice('external-fallback', 'subtitle-file'), /subtitle/);
+  for (const code of ['Yielded', 'Locked']) assert.match(dolbyVisionNotice('external-waiting', code), /stays paused/);
+  // Yielded too: a film started meanwhile plays in the window.
+  for (const code of ['Busy', 'Yielded', 'open-failed', 'no connection']) {
+    assert.equal(dolbyVisionNotice('external-fallback', code), 'Dolby Vision is not available right now. Playing without it.');
   }
 });
 

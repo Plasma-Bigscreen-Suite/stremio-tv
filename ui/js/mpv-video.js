@@ -45,10 +45,11 @@ export function dolbyVisionOffered() {
 export function applyDolbyVisionMode(settings) {
   window.shell.setDolbyVisionMode?.(settings.dolbyVision);
 }
-// Why a Dolby Vision title plays without it, or stays paused, from the shell's code.
-export function dolbyVisionNotice(code) {
+// A Dolby Vision title plays without it (external-fallback; code: the shell's reason), or waits
+// for the display to be free again (external-waiting).
+export function dolbyVisionNotice(event, code) {
+  if (event === 'external-waiting') return 'The TV screen is in use. The film stays paused.';
   if (code === 'subtitle-file') return 'This subtitle needs the built-in player. Playing without Dolby Vision.';
-  if (code === 'Yielded' || code === 'Locked') return 'The TV screen is in use. The film stays paused.';
   return 'Dolby Vision is not available right now. Playing without it.';
 }
 
@@ -361,7 +362,7 @@ export class MpvVideo extends EventTarget {
         break;
       case 'external-fallback':
       case 'external-waiting':
-        this.dispatchEvent(new CustomEvent('notice', { detail: dolbyVisionNotice(value) }));
+        this.dispatchEvent(new CustomEvent('notice', { detail: dolbyVisionNotice(name, value) }));
         break;
       case 'current-ao':
         if (this._releasedAid !== null && !value) break;
