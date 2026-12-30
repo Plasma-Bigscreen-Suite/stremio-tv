@@ -8,6 +8,13 @@ import {
   installedAddons, installAddon, removeAddon, fetchAddon, installDefaultAddons,
 } from '../addons.js';
 import { importAccountAddons } from '../stremio-api.js';
+import { addonIsOffHome } from '../home-rows.js';
+
+// Home shows the rows chosen in Settings → Home catalogs, so a new addon's
+// catalogs are not on it until they are turned on there.
+function hintHomeRows(addons) {
+  if (addons.some(addonIsOffHome)) toast('To see the new catalogs on Home, turn them on in Settings → Home catalogs', 'info', 8000);
+}
 
 export async function render({ router }) {
   const root = el('div', { class: 'screen' });
@@ -26,6 +33,7 @@ export async function render({ router }) {
       const addon = await fetchAddon(url);
       installAddon(addon);
       toast(`Installed: ${addon.manifest.name}`);
+      hintHomeRows([addon]);
       router.refresh();
     } catch (e) {
       toast('Could not install addon: ' + e.message, 'error', 6000);
@@ -48,6 +56,7 @@ export async function render({ router }) {
         n++;
       }
       toast(`Imported ${n} addon${n === 1 ? '' : 's'} from your account`);
+      hintHomeRows(addons);
       router.refresh();
     } catch (e) {
       toast('Import failed: ' + e.message, 'error', 6000);
