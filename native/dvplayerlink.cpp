@@ -15,6 +15,9 @@ DvPlayerLink::DvPlayerLink(QObject *parent) : QObject(parent) {
     });
 }
 
+// Quietly, and while everything is still there: a socket that is destroyed says disconnected().
+DvPlayerLink::~DvPlayerLink() { close(); }
+
 void DvPlayerLink::open(const QString &path) {
     close();
     socket_.connectToServer(path);

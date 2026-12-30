@@ -16,6 +16,7 @@ class DvPlayerLink : public QObject {
     Q_OBJECT
 public:
     explicit DvPlayerLink(QObject *parent = nullptr);
+    ~DvPlayerLink() override;
 
     // Connects and waits for the player's hello, then ready().
     void open(const QString &path);
