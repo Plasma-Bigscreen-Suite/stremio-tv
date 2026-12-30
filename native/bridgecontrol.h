@@ -18,7 +18,7 @@ class BridgeControl : public QObject, protected QDBusContext {
     Q_OBJECT
     QML_ELEMENT
     Q_CLASSINFO("D-Bus Interface", "io.github.shreyasajj.StremioTV.Control")
-    // Where get_state reads audio_open; without one it is false.
+    // Where get_state reads audio_open and exclusive_display; without one there is neither.
     Q_PROPERTY(MpvController *player READ player WRITE setPlayer NOTIFY playerChanged)
 public:
     explicit BridgeControl(QObject *parent = nullptr);

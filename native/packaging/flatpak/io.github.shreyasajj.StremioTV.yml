@@ -27,6 +27,11 @@ finish-args:
   - --device=all
   # Keep the screen awake while playing.
   - --talk-name=org.freedesktop.ScreenSaver
+  # Dolby Vision through the external player, where the box has one: the service that hands over
+  # the display, and the player's socket. The folder is made if it is not there yet, or the
+  # sandbox would never see it.
+  - --talk-name=org.bigscreen.ExclusiveDisplay
+  - --filesystem=xdg-run/dvplayer:create
   - --env=QTWEBENGINEPROCESS_PATH=/app/bin/QtWebEngineProcess
   - --env=QTWEBENGINE_DICTIONARIES_PATH=/app/qtwebengine_dictionaries
 

@@ -1,0 +1,52 @@
+// FakeDisplay as a program of its own, for test/integration: what is asked of it goes to stdout,
+// one JSON object per line ({"call": ...} for the service, {"request": ...} for the player), and
+// each line on stdin makes it do something:
+//   refuse NAME | refuse       Acquire fails with that error, or works again
+//   key NAME [ACTION]          a key the player has no use for
+//   home | back | eof          Home, Back and the end of the film
+//   play | pause               with the remote
+//   error CODE                 the player gives up
+//   yield | endyield           another application wants the desktop, and is done with it
+#include "fakedisplay.h"
+#include <QCoreApplication>
+#include <QSocketNotifier>
+#include <cstdio>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    FakeDisplay display;
+    const auto say = [](const QJsonObject &what) {
+        std::puts(QJsonDocument(what).toJson(QJsonDocument::Compact).constData());
+        std::fflush(stdout);
+    };
+    QObject::connect(&display, &FakeDisplay::called, &app, [&](const QString &call) { say({{"call", call}}); });
+    QObject::connect(&display.player, &FakeDvPlayer::asked, &app, [&](const QJsonObject &request) { say({{"request", request}}); });
+
+    QByteArray input;
+    QSocketNotifier stdinReady(STDIN_FILENO, QSocketNotifier::Read);
+    QObject::connect(&stdinReady, &QSocketNotifier::activated, &app, [&] {
+        char bytes[512];
+        const auto n = ::read(STDIN_FILENO, bytes, sizeof bytes);
+        if (n <= 0) return app.quit();
+        input.append(bytes, n);
+        for (qsizetype i; (i = input.indexOf('\n')) >= 0;) {
+            const QStringList words = QString::fromUtf8(input.left(i)).split(u' ');
+            input.remove(0, i + 1);
+            const QString what = words.first(), with = words.value(1);
+            auto &player = display.player;
+            if (what == QLatin1String("refuse")) display.refuse = with;
+            else if (what == QLatin1String("key")) player.key(with, false, words.value(2, QStringLiteral("down")));
+            else if (what == QLatin1String("home")) player.home();
+            else if (what == QLatin1String("back")) player.end(QStringLiteral("stop"), QStringLiteral("key"));
+            else if (what == QLatin1String("eof")) player.end(QStringLiteral("eof"));
+            else if (what == QLatin1String("play")) player.tellState(QStringLiteral("playing"));
+            else if (what == QLatin1String("pause")) player.tellState(QStringLiteral("paused"));
+            else if (what == QLatin1String("error")) player.end(QStringLiteral("error"), {}, with);
+            else if (what == QLatin1String("yield")) display.yield();
+            else if (what == QLatin1String("endyield")) display.endYield();
+        }
+    });
+    say({{"ready", true}});
+    return app.exec();
+}

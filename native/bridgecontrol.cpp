@@ -36,6 +36,7 @@ void BridgeControl::setPlayer(MpvController *player) {
 
 // The output opens and closes on its own time, after the command that caused it.
 void BridgeControl::playerPropertyChanged(const QString &name, const QVariant &value) {
+    if (name == QLatin1String("exclusive-display")) emit StateChanged();
     if (name != QLatin1String("current-ao")) return;
     const bool open = !value.toString().isEmpty();
     if (open == audioAnnounced_) return;
@@ -47,6 +48,8 @@ QVariantMap BridgeControl::snapshot() const {
     // From libmpv, never from the page: true only while an output is really held.
     auto media = state_;
     media.insert("audio_open", player_ && player_->audioOpen());
+    // The desktop cannot be seen: the film has the whole display (ExternalPlayer).
+    if (player_ && player_->getProperty(QStringLiteral("exclusive-display")).toBool()) media.insert("exclusive_display", true);
     return {{"protocol", 1}, {"ready", ready_},
             {"content_types", QStringList{"movie", "series", "episode"}},
             {"capabilities", QStringList{"play", "pause", "stop", "seek", "release_audio"}},

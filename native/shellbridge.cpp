@@ -233,6 +233,13 @@ void ShellBridge::setHdrMode(const QString &mode) {
     emit hdrModeChanged();
 }
 
+void ShellBridge::setDolbyVisionMode(const QString &mode) {
+    const QString next = mode == QLatin1String("off") ? mode : QStringLiteral("auto");
+    if (dolbyVisionMode_ == next) return;
+    dolbyVisionMode_ = next;
+    emit dolbyVisionModeChanged();
+}
+
 void ShellBridge::updateInhibit() {
 #ifdef STREMIO_TV_HAVE_DBUS
     if (inhibitPending_) return; // re-evaluated when the pending call returns

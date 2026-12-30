@@ -94,6 +94,12 @@
         // stream playing: { range, dolbyVisionProfile, path, surface, fallback }.
         setHdrMode: (mode) => native.setHdrMode(String(mode)),
         videoDiagnostics: () => native.videoDiagnostics,
+        // Settings → Dolby Vision (auto | off), from the next file on; and whether this machine
+        // has the player it is for.
+        setDolbyVisionMode: (mode) => native.setDolbyVisionMode(String(mode)),
+        dolbyVisionOffered: () => native.dolbyVisionOffered,
+        // The remote's keys while that player has the display: (key, repeat).
+        onRemoteKey: listeners(native.remoteKey),
         onWindowBlur: listeners(native.windowBlur),
         onWindowFocus: listeners(native.windowFocus),
         saveScreenshot: (path) => new Promise((resolve) => native.saveScreenshot(String(path), resolve)),

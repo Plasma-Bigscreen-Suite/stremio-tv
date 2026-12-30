@@ -1,0 +1,862 @@
+// ExternalPlayer between a real libmpv that outputs nothing (vo=null, ao=null) and a display
+// service and external player that speak the real protocols (fakedisplay.h), on a private session
+// bus. What the page does is played by the rig: it seeks to where the film was left once the
+// file is loaded, and answers play from the control hook.
+#include "externalplayer.h"
+#include "fakedisplay.h"
+#include "support.h"
+#include <QFile>
+#include <QSignalSpy>
+#include <QTest>
+#include <clocale>
+#include <functional>
+
+namespace {
+const QString kDolbyVision = QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-dv5.mkv");
+const QString kHdr10 = QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-hdr10.mkv");
+const QString kSdr = QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample.webm");
+
+ExternalPlayer::Times quick() {
+    ExternalPlayer::Times times;
+    times.settle = 50;
+    times.start = 10 * 1000;
+    times.answer = 300;
+    times.end = 600;
+    return times;
+}
+
+QStringList logged;
+void keepLog(QtMsgType, const QMessageLogContext &, const QString &text) { logged << text; }
+
+struct Rig {
+    FakeDisplay display;
+    MpvController mpv;
+    BridgeControl control;
+    ExternalPlayer external;
+    QSignalSpy changes{&mpv, &MpvController::propertyChanged};
+    QSignalSpy loaded{&mpv, &MpvController::fileLoaded};
+    QSignalSpy ended{&mpv, &MpvController::endFile};
+    QSignalSpy keys{&external, &ExternalPlayer::keyPressed};
+    double resumeAt = 0;
+
+    explicit Rig(ExternalPlayer::Times times = quick(), bool present = true) : display(present), external(times) {
+        QObject::connect(&mpv, &MpvController::fileLoaded, &control, [this] { if (resumeAt > 0) seek(resumeAt); });
+        QObject::connect(&control, &BridgeControl::requested, &control, [this](const QVariantMap &request) {
+            if (request.value("command") == "play") pause(false);
+            control.complete(request.value("id").toString(), {{"ok", true}});
+        });
+        control.setPlayer(&mpv);
+        control.setReady(true);
+        external.setControl(&control);
+        external.setPlayer(&mpv);
+    }
+    void open(const QString &url) {
+        mpv.setOption("aid", "auto");
+        mpv.setOption("sid", "auto");
+        mpv.command({"loadfile", url, "replace"});
+        mpv.setOption("pause", false);
+    }
+    void pause(bool on) { mpv.setOption("pause", on); }
+    void seek(double to) { mpv.command({"seek", QString::number(to), "absolute"}); }
+    QVariant get(const char *name) const { return mpv.getProperty(QLatin1String(name)); }
+    // Everything the page was told about a property, in order.
+    QVariantList told(const char *name) const {
+        QVariantList values;
+        for (const auto &args : changes) if (args.at(0).toString() == QLatin1String(name)) values << args.at(1);
+        return values;
+    }
+    // The film runs in the external player.
+    bool outside() { return support::waitFor([this] { return display.player.state == "playing" && get("exclusive-display").toBool()
+                                                          && !get("seeking").toBool(); }, 15000); }
+    // It runs in the application.
+    bool inside() {
+        return support::waitFor([this] { return !get("exclusive-display").toBool() && mpv.ownProperty("time-pos").toDouble() > 0
+                                              && !mpv.ownProperty("idle-active").toBool() && !get("seeking").toBool(); }, 15000);
+    }
+    bool suspended() {
+        return support::waitFor([this] { return !get("exclusive-display").toBool() && get("pause").toBool(); });
+    }
+    int loads() const {
+        int n = 0;
+        for (const auto &request : display.player.requests) n += request.value("cmd") == "load";
+        return n;
+    }
+    QString track(const char *type) const {
+        for (const QVariant &track : get("track-list").toList())
+            if (track.toMap().value("type") == type && track.toMap().value("selected").toBool()) return track.toMap().value("id").toString();
+        return "no";
+    }
+};
+}
+
+class TestExternalPlayer : public QObject {
+    Q_OBJECT
+private slots:
+    void initTestCase() {
+        QVERIFY2(qEnvironmentVariableIsSet("DBUS_SESSION_BUS_ADDRESS"), "run under dbus-run-session");
+        std::setlocale(LC_NUMERIC, "C");
+        qunsetenv("STREMIO_TV_MPV_LOG");
+        qputenv("STREMIO_TV_MPV_OPTIONS", "vo=null,ao=null");
+        QVERIFY(QFile::exists(kDolbyVision));
+    }
+
+    // ---- who plays what ----
+
+    void whoPlays_data() {
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<bool>("present");
+        QTest::addColumn<QString>("refuse");
+        QTest::addColumn<QString>("mode");
+        QTest::addColumn<bool>("asked");
+        QTest::addColumn<bool>("external");
+        QTest::addColumn<QString>("notice");
+        QTest::newRow("Dolby Vision") << kDolbyVision << true << "" << "auto" << true << true << "";
+        QTest::newRow("HDR10") << kHdr10 << true << "" << "auto" << false << false << "";
+        QTest::newRow("SDR") << kSdr << true << "" << "auto" << false << false << "";
+        QTest::newRow("turned off") << kDolbyVision << true << "" << "off" << false << false << "";
+        QTest::newRow("no service") << kDolbyVision << false << "" << "auto" << false << false << "";
+        QTest::newRow("no service, off") << kDolbyVision << false << "" << "off" << false << false << "";
+        // A machine that cannot do it is no news.
+        QTest::newRow("unsupported") << kDolbyVision << true << "Unsupported" << "auto" << true << false << "";
+        QTest::newRow("gone") << kDolbyVision << true << "org.freedesktop.DBus.Error.ServiceUnknown" << "auto" << true << false << "";
+        QTest::newRow("busy") << kDolbyVision << true << "Busy" << "auto" << true << false << "Busy";
+        QTest::newRow("yielded") << kDolbyVision << true << "Yielded" << "auto" << true << false << "Yielded";
+        QTest::newRow("locked") << kDolbyVision << true << "Locked" << "auto" << true << false << "Locked";
+        QTest::newRow("late") << kDolbyVision << true << "Timeout" << "auto" << true << false << "Timeout";
+        QTest::newRow("failed") << kDolbyVision << true << "Failed" << "auto" << true << false << "Failed";
+        QTest::newRow("unknown error") << kDolbyVision << true << "org.example.Odd" << "auto" << true << false << "Failed";
+    }
+    void whoPlays() {
+        QFETCH(QString, file);
+        QFETCH(bool, present);
+        QFETCH(QString, refuse);
+        QFETCH(QString, mode);
+        QFETCH(bool, asked);
+        QFETCH(bool, external);
+        QFETCH(QString, notice);
+        Rig rig(quick(), present);
+        QCOMPARE(rig.external.offered(), present);
+        rig.external.setMode(mode);
+        rig.display.refuse = refuse;
+        rig.open(file);
+        QVERIFY(external ? rig.outside() : rig.inside());
+        QCOMPARE(rig.display.calls.contains("Acquire stremio {}"), asked);
+        QCOMPARE(rig.loads(), external ? 1 : 0);
+        QCOMPARE(rig.loaded.count(), 1);
+        QCOMPARE(rig.mpv.ownProperty("idle-active").toBool(), external);
+        QCOMPARE(rig.told("external-fallback"), notice.isEmpty() ? QVariantList() : QVariantList{notice});
+        QCOMPARE(rig.ended.count(), 0);
+    }
+
+    void itsProperties() {
+        ExternalPlayer external;
+        MpvController mpv;
+        BridgeControl control;
+        QSignalSpy changed(&external, &ExternalPlayer::changed);
+        for (int i = 0; i < 2; ++i) {
+            external.setPlayer(&mpv);
+            external.setControl(&control);
+            external.setMode("off");
+        }
+        QCOMPARE(changed.count(), 3);
+        QCOMPARE(external.player(), &mpv);
+        QCOMPARE(external.control(), &control);
+        QCOMPARE(external.mode(), QStringLiteral("off"));
+    }
+
+    // Installed while the application runs.
+    void theServiceComesAndGoes() {
+        Rig rig(quick(), false);
+        QSignalSpy offered(&rig.external, &ExternalPlayer::offeredChanged);
+        QVERIFY(rig.display.appear());
+        QTRY_COMPARE(offered.count(), 1);
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        // Its restart is not the film's business.
+        rig.display.disappear();
+        QTRY_COMPARE(offered.count(), 2);
+        QVERIFY(!rig.external.offered());
+        const double at = rig.get("time-pos").toDouble();
+        QTRY_VERIFY(rig.get("time-pos").toDouble() > at + 0.5);
+        QVERIFY(rig.get("exclusive-display").toBool());
+    }
+
+    // ---- the film, as the page and the rest of the system see it ----
+
+    void whatItIsTold() {
+        Rig rig;
+        rig.resumeAt = 2;
+        rig.mpv.setOption("audio-device", "alsa/hdmi:CARD=Test,DEV=0");
+        rig.mpv.setOption("audio-spdif", "ac3,eac3,truehd");
+        rig.control.publish({{"state", "playing"}, {"title", "A Series"}, {"episode", "S01E02"}});
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        const auto film = rig.display.player.last("load");
+        QCOMPARE(film.value("url").toString(), kDolbyVision);
+        QCOMPARE(film.value("title").toString(), QStringLiteral("A Series · S01E02"));
+        QCOMPARE(film.value("start").toDouble(), 2.0);
+        QCOMPARE(film.value("paused").toBool(true), false);
+        QCOMPARE(film.value("audio_track").toString(), QStringLiteral("auto"));
+        QCOMPARE(film.value("subtitle_track").toString(), QStringLiteral("auto"));
+        QCOMPARE(film.value("audio_device").toString(), QStringLiteral("alsa/hdmi:CARD=Test,DEV=0"));
+        // The sample has no sound that could be passed through.
+        QCOMPARE(film.value("audio_mode").toString(), QStringLiteral("auto"));
+        QVERIFY(rig.get("time-pos").toDouble() >= 2);
+    }
+
+    void transport() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        auto &player = rig.display.player;
+        QCOMPARE(rig.get("duration").toDouble(), 5400.0);
+        QCOMPARE(rig.get("current-ao").toString(), QStringLiteral("alsa"));
+        QCOMPARE(rig.get("audio-out-params").toMap().value("format").toString(), QStringLiteral("s32"));
+        QVERIFY(rig.mpv.audioOpen());
+        QCOMPARE(rig.get("speed").toDouble(), 1.0);
+        QVERIFY(!rig.get("paused-for-cache").toBool());
+        QVERIFY(rig.get("chapter-list").isValid());
+        const auto several = rig.mpv.getProperties({"pause", "duration"});
+        QCOMPARE(several.value("duration").toDouble(), 5400.0);
+
+        // The position goes on between two reports, and no further than a moment.
+        const double at = rig.get("time-pos").toDouble();
+        QTRY_VERIFY(rig.get("time-pos").toDouble() > at + 0.5);
+
+        rig.pause(true);
+        QCOMPARE(rig.get("pause").toBool(), true);
+        QTRY_COMPARE(player.state, QStringLiteral("paused"));
+        rig.pause(true);
+        const double held = rig.get("time-pos").toDouble();
+        QTest::qWait(400);
+        QVERIFY(qAbs(rig.get("time-pos").toDouble() - held) < 0.3);
+        rig.pause(false);
+        QTRY_COMPARE(player.state, QStringLiteral("playing"));
+        QCOMPARE(rig.told("pause").last().toBool(), false);
+
+        rig.seek(600);
+        QTRY_COMPARE(player.last("seek").value("to").toDouble(), 600.0);
+        QTRY_VERIFY(!rig.get("seeking").toBool());
+        QVERIFY(rig.get("time-pos").toDouble() >= 600);
+        QVERIFY(rig.get("time-pos").toDouble() < 603);
+        rig.mpv.command({"seek", "-30"});
+        QTRY_VERIFY(player.last("seek").value("to").toDouble() < 580);
+        QVERIFY(player.last("seek").value("to").toDouble() > 569);
+        // It has one speed.
+        rig.mpv.setOption("speed", 1.5);
+        QCOMPARE(rig.told("speed").last().toDouble(), 1.0);
+        // A seek it cannot do is over all the same.
+        player.refusals.insert("seek", "bad-value");
+        rig.seek(700);
+        QTRY_VERIFY(!rig.get("seeking").toBool());
+        player.refusals.clear();
+        rig.seek(650);
+        player.tell({{"event", "error"}, {"error", "seek-failed"}, {"message", "no"}});
+        QTRY_VERIFY(!rig.get("seeking").toBool());
+        QCOMPARE(rig.told("external-fallback"), QVariantList());
+    }
+
+    // With the remote, which the external player reads itself.
+    void transportFromTheOtherSide() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        auto &player = rig.display.player;
+        player.tellState("paused");
+        QTRY_COMPARE(rig.get("pause").toBool(), true);
+        QCOMPARE(rig.told("pause").last().toBool(), true);
+        player.tellState("playing");
+        QTRY_COMPARE(rig.get("pause").toBool(), false);
+        player.position = 900;
+        const auto seeks = rig.told("seeking").size();
+        player.tellPosition();
+        QTRY_VERIFY(rig.get("time-pos").toDouble() >= 900);
+        // MPRIS says Seeked for these.
+        QCOMPARE(rig.told("seeking").mid(seeks), (QVariantList{true, false}));
+        player.tellState("playing", true);
+        QTRY_VERIFY(rig.get("paused-for-cache").toBool());
+        player.tellState("playing");
+        QTRY_VERIFY(!rig.get("paused-for-cache").toBool());
+        // Close to the end the position does not run past it.
+        player.length = 901;
+        player.tell({{"event", "duration"}, {"duration", 901}});
+        QTRY_COMPARE(rig.get("duration").toDouble(), 901.0);
+        QTRY_COMPARE_WITH_TIMEOUT(rig.get("time-pos").toDouble() > 900.9, true, 5000);
+    }
+
+    // An event from before our own pause does not undo it; one that stays is the truth.
+    void aLateEvent() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.display.player.refusals.insert("pause", "no-film");
+        rig.display.player.write("{\"event\":\"state\",\"state\":\"playing\",\"buffering\":false}\n");
+        rig.pause(true);
+        QCOMPARE(rig.get("pause").toBool(), true);
+        QTRY_VERIFY(!rig.display.player.last("pause").isEmpty());
+        QTest::qWait(100);
+        rig.display.player.tellState("playing");
+        QTRY_COMPARE(rig.get("pause").toBool(), false);
+        // Without any answer the same after a moment.
+        rig.display.player.refusals.clear();
+        rig.pause(true);
+        QTest::qWait(500);
+        rig.display.player.tellState("playing");
+        QTRY_COMPARE(rig.get("pause").toBool(), false);
+    }
+
+    void tracks() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        auto &player = rig.display.player;
+        QTRY_COMPARE(rig.track("audio"), QStringLiteral("1"));
+        const auto list = rig.get("track-list").toList();
+        const auto audio = list.at(1).toMap();
+        QCOMPARE(audio.value("lang").toString(), QStringLiteral("eng"));
+        QCOMPARE(audio.value("codec").toString(), QStringLiteral("truehd"));
+        QCOMPARE(audio.value("demux-channel-count").toInt(), 8);
+        // What libmpv found out about the picture stays known.
+        QCOMPARE(list.at(0).toMap().value("dolby-vision-profile").toInt(), 5);
+
+        rig.mpv.setOption("aid", "2");
+        rig.mpv.setOption("sid", "1");
+        QCOMPARE(rig.track("audio"), QStringLiteral("2"));
+        QCOMPARE(rig.track("sub"), QStringLiteral("1"));
+        QTRY_COMPARE(player.last("set").value("subtitle_track").toInt(), 1);
+        rig.mpv.setOption("sid", "no");
+        QTRY_COMPARE(player.last("set").value("subtitle_track").toString(), QStringLiteral("no"));
+        rig.mpv.setOption("sid", "auto");
+        QTRY_COMPARE(player.last("set").value("subtitle_track").toString(), QStringLiteral("auto"));
+        // release_audio lets go of the sound track.
+        rig.pause(true);
+        rig.mpv.setOption("aid", "no");
+        QTRY_VERIFY(!rig.mpv.audioOpen());
+        rig.mpv.setOption("aid", "2");
+        QTRY_COMPARE(player.last("set").value("audio_track").toInt(), 2);
+    }
+
+    // Only a format the viewer picked for passthrough is sent as it is.
+    void passthrough_data() {
+        QTest::addColumn<QString>("codecs");
+        QTest::addColumn<QString>("track");
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("none") << "" << "auto" << "auto";
+        QTest::newRow("picked") << "ac3,eac3,truehd" << "auto" << "passthrough";
+        QTest::newRow("not that one") << "ac3,eac3" << "auto" << "auto";
+        QTest::newRow("the chosen track") << "ac3,eac3" << "2" << "passthrough";
+        QTest::newRow("no sound") << "ac3,eac3,truehd" << "no" << "passthrough";
+        QTest::newRow("plain DTS receiver") << "ac3,eac3,dts" << "3" << "auto";
+        QTest::newRow("DTS-HD") << "dts,dts-hd" << "3" << "passthrough";
+    }
+    void passthrough() {
+        QFETCH(QString, codecs);
+        QFETCH(QString, track);
+        QFETCH(QString, mode);
+        Rig rig;
+        rig.display.player.tracks.append(QJsonObject{{"id", 3}, {"type", "audio"}, {"codec", "dts"}, {"selected", false}});
+        rig.mpv.setOption("audio-spdif", codecs);
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        // The tracks it told of count when the film is taken up again.
+        QTRY_COMPARE(rig.track("audio"), QStringLiteral("1"));
+        if (track != "auto") rig.mpv.setOption("aid", track);
+        QTRY_VERIFY(track == "auto" || !rig.display.player.last("set").isEmpty());
+        rig.display.player.home();
+        QVERIFY(rig.suspended());
+        rig.pause(false);
+        QTRY_COMPARE(rig.loads(), 2);
+        QCOMPARE(rig.display.player.last("load").value("audio_mode").toString(), mode);
+    }
+
+    // ---- the remote ----
+
+    void keys() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        auto &player = rig.display.player;
+        player.key("KEY_UP");
+        player.key("KEY_UP", false, "repeat");
+        player.key("KEY_UP", false, "up");
+        player.key("KEY_LEFT", true);      // it has seeked itself
+        player.key("KEY_RED");             // means nothing here
+        player.key("KEY_STOP");
+        QTRY_COMPARE(rig.keys.count(), 3);
+        QCOMPARE(rig.keys.at(0), (QVariantList{"ArrowUp", false}));
+        QCOMPARE(rig.keys.at(1), (QVariantList{"ArrowUp", true}));
+        QCOMPARE(rig.keys.at(2), (QVariantList{"MediaStop", false}));
+    }
+
+    void backLeavesTheFilm() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.display.player.end("stop", "key");
+        QTRY_COMPARE(rig.ended.count(), 1);
+        QCOMPARE(rig.ended.at(0).at(0).toString(), QStringLiteral("closed"));
+        // Not before the desktop is there to be looked at.
+        QVERIFY(!rig.get("exclusive-display").toBool());
+        QCOMPARE(rig.display.calls.last(), QStringLiteral("Release"));
+    }
+
+    void theEnd() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.display.player.position = 5400;
+        rig.display.player.tellPosition();
+        rig.display.player.end("eof");
+        QTRY_COMPARE(rig.ended.count(), 1);
+        QCOMPARE(rig.ended.at(0).at(0).toString(), QStringLiteral("eof"));
+        QCOMPARE(rig.told("time-pos").last().toDouble(), 5400.0);
+        QCOMPARE(rig.display.calls.last(), QStringLiteral("Release"));
+        // The next episode.
+        rig.open(kDolbyVision);
+        QTRY_COMPARE(rig.loads(), 2);
+        QCOMPARE(rig.display.player.last("load").value("start").toDouble(), 0.0);
+    }
+
+    // ---- the desktop is needed ----
+
+    void home() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.seek(300);
+        QTRY_VERIFY(!rig.get("seeking").toBool() && rig.display.player.position >= 300);
+        rig.display.player.home();
+        QVERIFY(rig.suspended());
+        QTRY_COMPARE(rig.display.calls.last(), QStringLiteral("GoHome"));
+        QCOMPARE(rig.told("pause").last().toBool(), true);
+        const double at = rig.get("time-pos").toDouble();
+        QVERIFY(at >= 300 && at < 303);
+        QCOMPARE(rig.ended.count(), 0);
+        QVERIFY(!rig.mpv.audioOpen());
+        // Choices made meanwhile count when it goes on.
+        rig.seek(400);
+        rig.mpv.setOption("sid", "1");
+        rig.pause(false);
+        QTRY_COMPARE(rig.loads(), 2);
+        const auto film = rig.display.player.last("load");
+        QCOMPARE(film.value("start").toDouble(), 400.0);
+        QCOMPARE(film.value("subtitle_track").toInt(), 1);
+        QCOMPARE(film.value("paused").toBool(true), false);
+        QVERIFY(rig.outside());
+        QCOMPARE(rig.loaded.count(), 1);
+    }
+
+    void yield_data() {
+        QTest::addColumn<bool>("paused");
+        QTest::addColumn<bool>("resume");
+        QTest::addColumn<bool>("goesOn");
+        QTest::newRow("goes on") << false << true << true;
+        QTest::newRow("paused before") << true << true << false;
+        QTest::newRow("must not") << false << false << false;
+    }
+    void yield() {
+        QFETCH(bool, paused);
+        QFETCH(bool, resume);
+        QFETCH(bool, goesOn);
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        if (paused) {
+            rig.pause(true);
+            QTRY_COMPARE(rig.display.player.state, QStringLiteral("paused"));
+        }
+        rig.display.yield();
+        QVERIFY(rig.suspended());
+        QCOMPARE(rig.ended.count(), 0);
+        // It has the display already: nobody need ask for it.
+        QCOMPARE(rig.display.calls, QStringList{"Acquire stremio {}"});
+        rig.display.endYield(resume);
+        if (goesOn) QVERIFY(rig.outside());
+        QTest::qWait(200);
+        QCOMPARE(rig.loads(), goesOn ? 2 : 1);
+        QCOMPARE(rig.get("pause").toBool(), !goesOn);
+    }
+
+    // Played by hand while the other application still has the desktop: it waits for its turn.
+    void playDuringAYield() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.display.yield();
+        QVERIFY(rig.suspended());
+        rig.display.refuse = "Yielded";
+        rig.pause(false);
+        QTRY_COMPARE(rig.told("external-waiting"), QVariantList{"Yielded"});
+        QVERIFY(rig.suspended());
+        rig.display.refuse.clear();
+        rig.display.endYield();
+        QVERIFY(rig.outside());
+        QCOMPARE(rig.told("external-fallback"), QVariantList());
+    }
+
+    // The signal can come after what it announces.
+    void aLateYield() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.display.player.end("stop", "signal");
+        QTRY_COMPARE(rig.display.player.connected(), false);
+        emit rig.display.Yielded("y1", "glance", true);
+        rig.display.over("yield");
+        QVERIFY(rig.suspended());
+        rig.display.endYield();
+        QVERIFY(rig.outside());
+    }
+
+    // Another film since then, or none: nothing is taken up.
+    void theFilmIsAnotherOne() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.display.yield();
+        QVERIFY(rig.suspended());
+        rig.open(kSdr);
+        rig.pause(true);
+        QTRY_VERIFY(rig.mpv.ownProperty("duration").isValid());
+        rig.display.endYield();
+        QTest::qWait(200);
+        QCOMPARE(rig.loads(), 1);
+        QCOMPARE(rig.get("pause").toBool(), true);
+    }
+
+    void pausedForTooLong() {
+        auto times = quick();
+        times.pausedTooLong = 700;
+        Rig rig(times);
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        // Playing again in time starts the wait anew.
+        rig.pause(true);
+        QTest::qWait(400);
+        rig.pause(false);
+        QTest::qWait(500);
+        QCOMPARE(rig.display.calls.size(), 1);
+        rig.pause(true);
+        QTRY_COMPARE(rig.display.calls.last(), QStringLiteral("Release"));
+        QVERIFY(rig.suspended());
+        const double at = rig.get("time-pos").toDouble();
+        rig.pause(false);
+        QVERIFY(rig.outside());
+        QCOMPARE(rig.loads(), 2);
+        QVERIFY(qAbs(rig.display.player.last("load").value("start").toDouble() - at) < 0.1);
+        QCOMPARE(rig.ended.count(), 0);
+    }
+
+    // Opened paused, it is paused all the same.
+    void pausedFromTheStart() {
+        auto times = quick();
+        times.pausedTooLong = 300;
+        times.settle = 300;
+        Rig rig(times);
+        rig.open(kDolbyVision);
+        QTRY_COMPARE(rig.loaded.count(), 1);
+        rig.pause(true);
+        QTRY_COMPARE(rig.loads(), 1);
+        QCOMPARE(rig.display.player.last("load").value("paused").toBool(), true);
+        QTRY_COMPARE(rig.display.calls.last(), QStringLiteral("Release"));
+        QVERIFY(rig.suspended());
+    }
+
+    // Asked for again while it is still on its way back.
+    void playBeforeItIsBack() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.display.answersRelease = false;
+        rig.display.player.home();
+        QTRY_COMPARE(rig.display.calls.last(), QStringLiteral("GoHome"));
+        rig.pause(false);
+        rig.display.over("home");
+        QTRY_COMPARE(rig.loads(), 2);
+        QVERIFY(rig.outside());
+    }
+
+    // ---- it does not work out ----
+
+    void failures_data() {
+        QTest::addColumn<std::function<void(Rig &)>>("before");
+        QTest::addColumn<std::function<void(Rig &)>>("during");
+        QTest::addColumn<QString>("code");
+        using Do = std::function<void(Rig &)>;
+        const Do nothing = [](Rig &) {};
+        QTest::newRow("no socket") << Do([](Rig &r) { r.display.answer = "{}"; }) << nothing << "Failed";
+        QTest::newRow("a socket elsewhere") << Do([](Rig &r) { r.display.answer = "{\"socket\":\"/tmp/ipc\"}"; }) << nothing << "Failed";
+        QTest::newRow("a socket outside its folder") << Do([](Rig &r) {
+            r.display.answer = QStringLiteral("{\"socket\":\"%1/../../ipc\"}").arg(FakeDvPlayer::path()); }) << nothing << "Failed";
+        QTest::newRow("nobody listens") << Do([](Rig &r) {
+            r.display.answer = QStringLiteral("{\"socket\":\"%1-gone\"}").arg(FakeDvPlayer::path()); }) << nothing << "no connection";
+        QTest::newRow("another protocol") << Do([](Rig &r) { r.display.player.protocol = 2; }) << nothing << "another protocol";
+        QTest::newRow("the film is refused") << Do([](Rig &r) { r.display.player.refusals.insert("load", "bad-value"); }) << nothing << "bad-value";
+        QTest::newRow("no picture") << Do([](Rig &r) { r.display.player.starts = false; }) << nothing << "timeout";
+        QTest::newRow("cannot open") << Do([](Rig &r) { r.display.player.starts = false; })
+            << Do([](Rig &r) { QTRY_COMPARE(r.loads(), 1); r.display.player.end("error", {}, "open-failed"); }) << "open-failed";
+        const auto playing = [](auto then) { return Do([then](Rig &r) { QVERIFY(r.outside()); then(r); }); };
+        QTest::newRow("the display is lost") << nothing << playing([](Rig &r) { r.display.player.end("error", {}, "display-lost"); }) << "display-lost";
+        QTest::newRow("an error without an event") << nothing << playing([](Rig &r) {
+            r.display.player.tell({{"event", "end-file"}, {"reason", "error"}, {"error", "failed"}, {"position", 3}}); }) << "failed";
+        QTest::newRow("it crashed") << nothing << playing([](Rig &r) {
+            r.display.player.hangUp(); QTest::qWait(100); r.display.over("failed"); }) << "failed";
+        QTest::newRow("it crashed, and nobody says so") << nothing << playing([](Rig &r) { r.display.player.hangUp(); }) << "failed";
+        QTest::newRow("the service says so first") << nothing << playing([](Rig &r) { r.display.over("failed"); }) << "failed";
+        QTest::newRow("an endless line") << nothing << playing([](Rig &r) { r.display.player.write(QByteArray((1 << 20) + 1, 'x')); }) << "failed";
+    }
+    void failures() {
+        using Do = std::function<void(Rig &)>;
+        QFETCH(Do, before);
+        QFETCH(Do, during);
+        QFETCH(QString, code);
+        auto times = quick();
+        if (code == "timeout") times.start = 500;
+        Rig rig(times);
+        rig.resumeAt = 2;
+        before(rig);
+        rig.open(kDolbyVision);
+        during(rig);
+        QTRY_COMPARE_WITH_TIMEOUT(rig.told("external-fallback"), QVariantList{code}, 15000);
+        QVERIFY(rig.inside());
+        // Where it was, without the page having to do anything.
+        QVERIFY2(rig.get("time-pos").toDouble() >= 1.9, qPrintable(rig.get("time-pos").toString()));
+        QCOMPARE(rig.get("pause").toBool(), false);
+        QCOMPARE(rig.loaded.count(), 1);
+        QCOMPARE(rig.ended.count(), 0);
+        QVERIFY(rig.get("duration").toDouble() < 100);
+        QVERIFY(rig.display.calls.contains("Release") || code == "failed");
+        // The next file starts at its beginning, and is asked for again.
+        rig.resumeAt = 0;
+        rig.mpv.command({"stop"});
+        QCOMPARE(rig.mpv.ownProperty("start").toString(), QStringLiteral("none"));
+    }
+
+    // Everything but a failure leaves the film paused where it was.
+    void theDisplayWent_data() {
+        QTest::addColumn<QString>("reason");
+        for (const char *reason : {"locked", "sleep", "switched", "idle", "limit", "session"}) QTest::newRow(reason) << reason;
+    }
+    void theDisplayWent() {
+        QFETCH(QString, reason);
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.seek(100);
+        QTRY_VERIFY(!rig.get("seeking").toBool() && rig.display.player.position >= 100);
+        rig.display.player.end("stop", "signal");
+        rig.display.player.hangUp();
+        rig.display.over(reason);
+        QVERIFY(rig.suspended());
+        QVERIFY(rig.get("time-pos").toDouble() >= 100);
+        QCOMPARE(rig.told("external-fallback"), QVariantList());
+        rig.pause(false);
+        QVERIFY(rig.outside());
+    }
+
+    // Taken up again it can be refused as well: then the application plays on from there.
+    void refusedLater() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.display.player.position = 3;
+        rig.display.player.tellPosition();
+        QTRY_VERIFY(rig.get("time-pos").toDouble() >= 3);
+        rig.display.player.home();
+        QVERIFY(rig.suspended());
+        rig.display.refuse = "Busy";
+        rig.pause(false);
+        QTRY_COMPARE(rig.told("external-fallback"), QVariantList{"Busy"});
+        QVERIFY(rig.inside());
+        QVERIFY(rig.get("time-pos").toDouble() >= 2.9);
+    }
+
+    // The stream is gone for libmpv as well.
+    void nothingPlaysIt() {
+        QTemporaryDir dir;
+        const QString file = dir.filePath("film.mkv");
+        QVERIFY(QFile::copy(kDolbyVision, file));
+        Rig rig;
+        rig.open(file);
+        QVERIFY(rig.outside());
+        QVERIFY(QFile::remove(file));
+        rig.display.player.end("error", {}, "read-failed");
+        QTRY_COMPARE(rig.ended.count(), 1);
+        QCOMPARE(rig.ended.at(0).at(0).toString(), QStringLiteral("error"));
+    }
+
+    // A subtitle file of an add-on: only the application can show it.
+    void subtitleFile_data() {
+        QTest::addColumn<bool>("suspended");
+        QTest::newRow("playing") << false;
+        QTest::newRow("suspended") << true;
+    }
+    void subtitleFile() {
+        QFETCH(bool, suspended);
+        QTemporaryDir dir;
+        QFile file(dir.filePath("sub.srt"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("1\n00:00:00,000 --> 00:00:09,000\nHello\n");
+        file.close();
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        if (suspended) {
+            rig.display.player.home();
+            QVERIFY(rig.suspended());
+        }
+        rig.mpv.command({"sub-add", file.fileName(), "select", "ENG", "eng"});
+        if (suspended) {
+            QTest::qWait(100);
+            QCOMPARE(rig.told("external-fallback"), QVariantList());
+            rig.pause(false);
+        }
+        QTRY_COMPARE(rig.told("external-fallback"), QVariantList{"subtitle-file"});
+        QVERIFY(rig.inside());
+        QTRY_VERIFY(support::waitFor([&] {
+            for (const QVariant &track : rig.mpv.ownProperty("track-list").toList())
+                if (track.toMap().value("external-filename") == file.fileName() && track.toMap().value("selected").toBool()) return true;
+            return false;
+        }));
+    }
+
+    // ---- leaving and changing the film, at any time ----
+
+    void stopWhileAsking() {
+        Rig rig;
+        rig.display.waits = true;
+        rig.open(kDolbyVision);
+        QTRY_COMPARE(rig.display.calls.size(), 1);
+        rig.mpv.command({"stop"});
+        rig.display.letIn();
+        QTRY_COMPARE(rig.display.calls.last(), QStringLiteral("Release"));
+        QTRY_VERIFY(!rig.get("exclusive-display").toBool());
+        QCOMPARE(rig.loads(), 0);
+        QVERIFY(rig.mpv.ownProperty("idle-active").toBool());
+    }
+
+    void stopWhilePlaying() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.mpv.command({"stop"});
+        QTRY_COMPARE(rig.display.calls.last(), QStringLiteral("Release"));
+        QTRY_VERIFY(!rig.get("exclusive-display").toBool());
+        QTRY_VERIFY(!rig.display.player.connected());
+        // Nothing to say: the page did it itself.
+        for (const auto &args : rig.ended) QCOMPARE(args.at(0).toString(), QStringLiteral("stop"));
+    }
+
+    // The next film waits for the display to be back.
+    void anotherFilm_data() {
+        QTest::addColumn<QString>("next");
+        QTest::newRow("Dolby Vision") << kDolbyVision;
+        QTest::newRow("SDR") << kSdr;
+    }
+    void anotherFilm() {
+        QFETCH(QString, next);
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.display.answersRelease = false;
+        rig.open(next);
+        QTRY_COMPARE(rig.display.calls.last(), QStringLiteral("Release"));
+        QTest::qWait(300);
+        QCOMPARE(rig.loaded.count(), 1);
+        rig.display.over("released");
+        QVERIFY(next == kSdr ? rig.inside() : rig.outside());
+        QCOMPARE(rig.loads(), next == kSdr ? 1 : 2);
+        QCOMPARE(rig.loaded.count(), 2);
+    }
+
+    // Closed while the end of the film was still to be told of, and while libmpv was to take over.
+    void stopOnTheWayBack() {
+        Rig rig;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.display.answersRelease = false;
+        rig.display.player.end("eof");
+        QTRY_COMPARE(rig.display.calls.last(), QStringLiteral("Release"));
+        rig.mpv.command({"stop"});
+        rig.display.over("released");
+        QTRY_VERIFY(!rig.get("exclusive-display").toBool());
+        QTest::qWait(100);
+        for (const auto &args : rig.ended) QCOMPARE(args.at(0).toString(), QStringLiteral("stop"));
+
+        rig.display.answersRelease = true;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        rig.display.answersRelease = false;
+        rig.display.player.end("error", {}, "read-failed");
+        QTRY_COMPARE(rig.display.calls.last(), QStringLiteral("Release"));
+        rig.mpv.command({"stop"});
+        rig.display.over("released");
+        QTRY_VERIFY(!rig.get("exclusive-display").toBool());
+        QTest::qWait(300);
+        QCOMPARE(rig.told("external-fallback"), QVariantList());
+        QVERIFY(rig.mpv.ownProperty("idle-active").toBool());
+    }
+
+    // libmpv is not left waiting when the stand-in goes away.
+    void withoutIt() {
+        FakeDisplay display;
+        MpvController mpv;
+        QSignalSpy loaded(&mpv, &MpvController::fileLoaded);
+        {
+            ExternalPlayer external;
+            external.setPlayer(&mpv);
+        }
+        mpv.command({"loadfile", kDolbyVision, "replace"});
+        QTRY_COMPARE_WITH_TIMEOUT(loaded.count(), 1, 10000);
+        QCOMPARE(display.calls, QStringList());
+    }
+
+    // ---- what others see, and must not see ----
+
+    void theControlHook() {
+        Rig rig;
+        QSignalSpy news(&rig.control, &BridgeControl::StateChanged);
+        const auto media = [&] {
+            const auto text = rig.control.Execute(QStringLiteral("{\"id\":\"%1\",\"command\":\"get_state\"}").arg(QUuid::createUuid().toString()));
+            return QJsonDocument::fromJson(text.toUtf8()).object().value("result").toObject().value("media").toObject();
+        };
+        QVERIFY(!media().contains("exclusive_display"));
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        QVERIFY(!news.isEmpty());
+        QCOMPARE(media().value("exclusive_display"), QJsonValue(true));
+        QCOMPARE(media().value("audio_open"), QJsonValue(true));
+        // The page cannot claim it, or hide it.
+        rig.control.publish({{"state", "playing"}, {"exclusive_display", false}});
+        QCOMPARE(media().value("exclusive_display"), QJsonValue(true));
+        rig.display.player.home();
+        QVERIFY(rig.suspended());
+        QVERIFY(!media().contains("exclusive_display"));
+    }
+
+    void nothingPrivateIsLogged() {
+        Rig rig;
+        logged.clear();
+        const auto before = qInstallMessageHandler(keepLog);
+        QTemporaryDir dir;
+        const QString file = dir.filePath("token-s3cret.mkv");
+        QFile::copy(kDolbyVision, file);
+        rig.open(file);
+        const bool played = rig.outside();
+        rig.display.player.write("nonsense\n");
+        rig.display.player.end("error", {}, "open-failed");
+        const bool back = rig.inside();
+        rig.mpv.command({"stop"});
+        qInstallMessageHandler(before);
+        QVERIFY(played && back);
+        QCOMPARE(rig.display.player.last("load").value("url").toString(), file);
+        QVERIFY(!logged.filter("External player: open-failed").isEmpty());
+        const auto told = logged.filter("External player");
+        QVERIFY2(told.filter("s3cret").isEmpty(), qPrintable(told.join('\n')));
+        // Nor does the page hear more than a code.
+        QCOMPARE(rig.told("external-fallback"), QVariantList{"open-failed"});
+    }
+};
+
+QTEST_GUILESS_MAIN(TestExternalPlayer)
+#include "tst_externalplayer.moc"

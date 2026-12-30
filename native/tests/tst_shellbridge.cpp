@@ -105,6 +105,19 @@ private slots:
         QCOMPARE(bridge.hdrMode(), QStringLiteral("auto"));
     }
 
+    void dolbyVisionMode() {
+        ShellBridge bridge;
+        QSignalSpy changed(&bridge, &ShellBridge::dolbyVisionModeChanged);
+        QCOMPARE(bridge.dolbyVisionMode(), QStringLiteral("auto"));
+        QCOMPARE(bridge.property("dolbyVisionOffered").toBool(), false);
+        bridge.setDolbyVisionMode(QStringLiteral("off"));
+        bridge.setDolbyVisionMode(QStringLiteral("off"));
+        QCOMPARE(bridge.dolbyVisionMode(), QStringLiteral("off"));
+        QCOMPARE(changed.count(), 1);
+        bridge.setDolbyVisionMode(QStringLiteral("undefined"));
+        QCOMPARE(bridge.dolbyVisionMode(), QStringLiteral("auto"));
+    }
+
     void proxyFetch() {
         HttpServer http;
         ShellBridge bridge;
