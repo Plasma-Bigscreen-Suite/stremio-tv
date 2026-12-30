@@ -805,7 +805,7 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     const secret = 'token-s3cret';
     const open = () => page.evaluate(async (url) => {
       (await import('./js/player.js')).openPlayer({ url, meta: { type: 'movie', id: 'mock:dv', name: 'Dolby title' }, streamTitle: 'Dolby Vision sample', resumeTime: 6 });
-    }, `${mockAddon.BASE}/sample-dv5.mkv?key=${secret}`);
+    }, `${mockAddon.BASE}/sample-dv5-long.mkv?key=${secret}`);
     const taken = (n) => waitFor(async () => requests('load').length === n && (await mpvGet('exclusive-display')) && !(await mpvGet('seeking'))
       && (await mpvGet('time-pos')) > 6, { timeout: 25000 });
     const desktop = () => waitFor(async () => !(await mpvGet('exclusive-display')), { timeout: 8000 });

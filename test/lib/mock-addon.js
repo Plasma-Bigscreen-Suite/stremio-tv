@@ -409,32 +409,35 @@ function createServer({ streamDelayMs = 0, metaDelayMs = 0, castDelayMs = 0, cas
     // sample-chapters.webm: 30 s with the chapters Intro (0-10 s), Part 1 and Credits (22-30 s).
     // sample-hdr10.mkv: 12 s of colour bars in HEVC, BT.2020 PQ with HDR10 metadata.
     // sample-dv5.mkv: 10 s of colour bars in Dolby Vision profile 5 (values: tst_hdrsurface.cpp).
-    const videoType = { '/sample.webm': 'video/webm', '/sample-chapters.webm': 'video/webm', '/sample-hdr10.mkv': 'video/x-matroska', '/sample-dv5.mkv': 'video/x-matroska' }[p];
+    // sample-dv5-long.mkv: the same, its header saying 100 s, so that there is something to resume.
+    const videoType = { '/sample.webm': 'video/webm', '/sample-chapters.webm': 'video/webm', '/sample-hdr10.mkv': 'video/x-matroska', '/sample-dv5.mkv': 'video/x-matroska', '/sample-dv5-long.mkv': 'video/x-matroska' }[p];
     if (videoType) {
-      const file = path.join(__dirname, p.slice(1));
+      const file = path.join(__dirname, p.slice(1).replace('-long', ''));
       if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
-      const stat = fs.statSync(file);
+      const body = fs.readFileSync(file);
+      // Matroska's Duration element: ID 44 89, length 4, a float in milliseconds.
+      if (p.includes('-long')) body.writeFloatBE(100000, body.indexOf(Buffer.from([0x44, 0x89, 0x84])) + 3);
       const range = req.headers.range;
       if (range) {
         const [, s, e] = range.match(/bytes=(\d*)-(\d*)/) || [];
         const start = s ? Number(s) : 0;
-        const end = e ? Number(e) : stat.size - 1;
+        const end = e ? Number(e) : body.length - 1;
         res.writeHead(206, {
           'Content-Type': videoType,
-          'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+          'Content-Range': `bytes ${start}-${end}/${body.length}`,
           'Accept-Ranges': 'bytes',
           'Content-Length': end - start + 1,
           'Access-Control-Allow-Origin': '*',
         });
-        return fs.createReadStream(file, { start, end }).pipe(res);
+        return res.end(body.subarray(start, end + 1));
       }
       res.writeHead(200, {
         'Content-Type': videoType,
-        'Content-Length': stat.size,
+        'Content-Length': body.length,
         'Accept-Ranges': 'bytes',
         'Access-Control-Allow-Origin': '*',
       });
-      return fs.createReadStream(file).pipe(res);
+      return res.end(body);
     }
     res.writeHead(404, { 'Access-Control-Allow-Origin': '*' });
     res.end('not found');
