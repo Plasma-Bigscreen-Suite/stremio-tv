@@ -31,6 +31,24 @@ struct MpvCore {
     ~MpvCore();
 };
 
+// Plays a film in libmpv's place (ExternalPlayer). The page, MPRIS and the control hook go on
+// talking to MpvController, which asks the stand-in first.
+class MpvStandIn {
+public:
+    virtual ~MpvStandIn() = default;
+    // A command of the page. False: it is libmpv's.
+    virtual bool takeCommand(const QStringList &args) = 0;
+    // An option the page sets. libmpv gets it as well, so that it can take over.
+    virtual void takeOption(const QString &name, const QVariant &value) = 0;
+    // The property as the stand-in has it; an invalid value where it has nothing to say.
+    virtual QVariant property(const QString &name) const = 0;
+    // An event of libmpv's. False: it is not for the page.
+    virtual bool passes(const mpv_event &event) = 0;
+    // A file is open, its tracks are known and none is being decoded. libmpv waits until
+    // MpvController::continueFile(hook).
+    virtual void fileOpened(quint64 hook) = 0;
+};
+
 class MpvController : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -61,6 +79,17 @@ public:
     // Pauses without telling anyone while the video changes surfaces. `pause` reads and sets
     // as if nothing happened meanwhile; letting go applies what it was set to last.
     void holdPause(bool hold);
+    // From the next file on standIn hears of every file that is opened.
+    void setStandIn(MpvStandIn *standIn);
+    void continueFile(quint64 hook);
+    // libmpv itself, past the stand-in: stops the file, opens one at a position, reads a property.
+    void stopFile();
+    void openFileAt(const QString &url, double seconds, bool paused);
+    // The next file starts at its beginning again.
+    void forgetStart();
+    QVariant ownProperty(const QString &name) const;
+    // Tells the page everything it follows, as libmpv has it now.
+    void tellAll();
 
 signals:
     void propertyChanged(const QString &name, const QVariant &value);
@@ -77,9 +106,11 @@ private:
     QHash<QString, QVariant> throttled_;
     QTimer throttleTimer_;
     std::function<void(const mpv_event &)> observer_;
+    MpvStandIn *standIn_ = nullptr;
     enum class PauseHold { None, Held, LettingGo } pauseHold_ = PauseHold::None;
     bool wantedPause_ = false;
     void setPause(bool pause, quint64 reply);
+    void run(const QStringList &args);
     void handlePropertyChange(const QString &name, const QVariant &value);
 };
 

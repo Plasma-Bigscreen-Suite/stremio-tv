@@ -48,6 +48,17 @@ StreamRange streamRange(const QVariantMap &params, const QVariantList &tracks) {
     return range;
 }
 
+int dolbyVisionProfile(const QVariantList &tracks) {
+    QVariantMap video;
+    for (const QVariant &entry : tracks) {
+        const QVariantMap track = entry.toMap();
+        if (track.value(QStringLiteral("type")).toString() != QLatin1String("video")
+            || track.value(QStringLiteral("image")).toBool()) continue;
+        if (video.isEmpty() || track.value(QStringLiteral("selected")).toBool()) video = track;
+    }
+    return video.value(QStringLiteral("dolby-vision-profile")).toInt();
+}
+
 QString embeddedReason(const StreamRange &range, bool appliesDolbyVision) {
     if (range.needsDolbyVision() && !appliesDolbyVision)
         return QStringLiteral("Dolby Vision profile %1 is not supported in HDR").arg(range.dolbyVisionProfile);
