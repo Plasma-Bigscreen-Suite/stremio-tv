@@ -27,6 +27,7 @@ public:
     bool busy = false;                   // it has another client
     bool starts = true;                  // a loaded film gets going by itself
     double length = 5400;
+    int profile = 5;                     // Dolby Vision, as it finds the stream; 0 without
     QHash<QString, QString> refusals;    // command -> error, instead of doing it
     QJsonArray tracks{
         QJsonObject{{"id", 1}, {"type", "video"}, {"codec", "hevc"}, {"selected", true}},
@@ -95,7 +96,8 @@ public:
         }
         tell(event);
         tell({{"event", "display-released"}, {"restored", true}, {"how", "console"}});
-        tellState(QStringLiteral("idle"));
+        if (reason != QLatin1String("replaced")) tellState(QStringLiteral("idle"));
+        emit filmOver();
     }
     void home() {
         clock_.stop();
@@ -108,8 +110,8 @@ public:
         if (client_) client_->disconnectFromServer();
     }
     void start() {
+        tell({{"event", "video"}, {"codec", "hevc"}, {"container", "mkv"}, {"width", 3840}, {"height", 2160}, {"dolby_vision_profile", profile}});
         tell({{"event", "display-acquired"}, {"width", 3840}, {"height", 2160}, {"refresh", 23.976}});
-        tell({{"event", "video"}, {"container", "mkv"}, {"width", 3840}, {"height", 2160}});
         tell({{"event", "tracks"}, {"tracks", tracks}});
         tell({{"event", "duration"}, {"duration", length}});
         tell({{"event", "audio-output"}, {"driver", "alsa"}, {"format", "s32"}, {"channels", "7.1"}});
@@ -168,6 +170,10 @@ private:
         }
         tell({{"id", request.value("id")}, {"ok", true}});
         if (command == QLatin1String("load")) {
+            if (state != QLatin1String("idle")) {
+                tellState(QStringLiteral("stopping"));
+                end(QStringLiteral("replaced"), QStringLiteral("client"));
+            }
             position = request.value("start").toDouble();
             paused_ = request.value("paused").toBool();
             choose(QStringLiteral("audio"), request.value("audio_track"));
@@ -213,6 +219,7 @@ private:
 
 signals:
     void asked(const QJsonObject &request);
+    void filmOver();
 };
 
 class FakeDisplay : public QObject, protected QDBusContext {
@@ -232,6 +239,15 @@ public:
         bus_.registerObject(QStringLiteral("/org/bigscreen/ExclusiveDisplay"), this,
                             QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals);
         if (present) appear();
+        // No film for 3 s: a display without one is black.
+        idle_.setSingleShot(true);
+        idle_.setInterval(3000);
+        connect(&player, &FakeDvPlayer::filmOver, &idle_, qOverload<>(&QTimer::start));
+        connect(&idle_, &QTimer::timeout, this, [this] {
+            if (!active || player.state != QLatin1String("idle")) return;
+            player.hangUp();
+            over(QStringLiteral("idle"));
+        });
     }
     ~FakeDisplay() override {
         disappear();
@@ -299,6 +315,7 @@ private:
         player.hangUp();
         if (active) over(reason);
     }
+    QTimer idle_;
     QDBusConnection bus_;
     QDBusMessage waiting_;
 };

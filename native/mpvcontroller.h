@@ -81,6 +81,8 @@ public:
     void holdPause(bool hold);
     // From the next file on standIn hears of every file that is opened.
     void setStandIn(MpvStandIn *standIn);
+    // The same moment for whoever only looks at files: opened has to call continueFile(hook).
+    void setFileHook(std::function<void(quint64)> opened);
     void continueFile(quint64 hook);
     // libmpv itself, past the stand-in: stops the file, opens one at a position, reads a property.
     void stopFile();
@@ -107,6 +109,7 @@ private:
     QTimer throttleTimer_;
     std::function<void(const mpv_event &)> observer_;
     MpvStandIn *standIn_ = nullptr;
+    std::function<void(quint64)> opened_;
     enum class PauseHold { None, Held, LettingGo } pauseHold_ = PauseHold::None;
     bool wantedPause_ = false;
     void setPause(bool pause, quint64 reply);

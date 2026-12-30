@@ -22,6 +22,7 @@ browser-based UI tests.
 | `hdrsurface.*` | the HDR surface: a 10-bit BT.2020 PQ Wayland subsurface beneath the window, with its own render thread |
 | `mpvrenderer.h` | which of libmpv's two renderers a render context draws with |
 | `dynamicrange.*` | what a stream is (SDR, HDR10, HLG, Dolby Vision profile) and the luminances the HDR surface is described with |
+| `filmprobe.*` | looks into a stream that is not playing (tracks, chapters, Dolby Vision profile), for the next episode |
 | `externalplayer.*` | Dolby Vision through the external player: stands in for libmpv behind `MpvController` while that has the display |
 | `exclusivedisplay.*` | client of `org.bigscreen.ExclusiveDisplay`, the session service that hands over the display |
 | `dvplayerlink.*` | the connection to the external player's control socket |
@@ -149,6 +150,23 @@ no setting for it.
   after a pause of 5 minutes. The film then stays paused in the player; play hands it over again,
   and when another application is done with the desktop the film goes on by itself, unless the
   viewer had paused it.
+- The next episode follows without the display going back to the desktop, but only when its own
+  stream is known to be Dolby Vision by then. The page finds that stream two minutes before the end,
+  or when the credits start, or when *Next episode* is pressed (the film goes on for up to 10 s
+  meanwhile), and `ExternalPlayer::prepare()` opens it in a second libmpv up to the same hook.
+
+  | The next stream | The display |
+  | --- | --- |
+  | has a Dolby Vision configuration record, and the setting is Automatic | stays; the external player gets one more `load` |
+  | has none, or is not an `http(s)` address | goes back first, then libmpv plays it |
+  | cannot be opened, does not answer within 15 s, or is not known when the film ends | goes back first; the episode starts like any title |
+  | is one the viewer has to pick (no stream of the same `bingeGroup`) | goes back first, for the list |
+  | *Settings → Dolby Vision* was turned Off, or an add-on's subtitle file moved the film into the window | goes back, or is back already |
+  | turns out not to be Dolby Vision in the external player, or fails there | goes back; the episode goes on in the window from its beginning, with a line on the screen |
+
+  At the end of the file the page has 2 s to open the next film, of the 3 s after which the service
+  takes the display back. Between two films `dvplayer` itself still restores the display's state and
+  sets it again, so whether the TV stays in Dolby Vision without a re-sync is up to that program.
 - When the player is cut off (another terminal, the end of the desktop session) the film goes on in
   the window from the last position known, as after any failure.
 - The external player opens `http://` and `https://` addresses. A title an add-on names in any other

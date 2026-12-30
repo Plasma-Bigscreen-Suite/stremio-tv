@@ -56,6 +56,8 @@ public:
     // Anything but "off" is "auto". Counts from the next file.
     Q_INVOKABLE void setHdrMode(const QString &mode);
     Q_INVOKABLE void setDolbyVisionMode(const QString &mode);
+    // The stream that will follow the Dolby Vision film playing now (ExternalPlayer::prepare).
+    Q_INVOKABLE void prepareNext(const QString &url);
     // Test hook (STREMIO_TV_TEST=1): save the composited window — video
     // included — as a PNG.
     Q_INVOKABLE bool saveScreenshot(const QString &path);
@@ -78,6 +80,7 @@ signals:
     void hdrModeChanged();
     void dolbyVisionModeChanged();
     void dolbyVisionOfferedChanged();
+    void nextAnnounced(const QString &url);
     // A key of the remote that reached the shell some other way than through the window.
     void remoteKey(const QString &key, bool repeat);
     void videoDiagnosticsChanged();

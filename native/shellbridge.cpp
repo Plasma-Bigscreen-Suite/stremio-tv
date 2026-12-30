@@ -240,6 +240,8 @@ void ShellBridge::setDolbyVisionMode(const QString &mode) {
     emit dolbyVisionModeChanged();
 }
 
+void ShellBridge::prepareNext(const QString &url) { emit nextAnnounced(url); }
+
 void ShellBridge::updateInhibit() {
 #ifdef STREMIO_TV_HAVE_DBUS
     if (inhibitPending_) return; // re-evaluated when the pending call returns

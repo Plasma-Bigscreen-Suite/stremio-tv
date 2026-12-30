@@ -10,11 +10,14 @@
 //   taken          libmpv lets go of the stream, the external player opens it
 //   suspended      the display went back to the desktop, the film is paused here and remembered:
 //                  another app asked for it, Home, or a pause of five minutes. Play asks again
+//   the next film  is looked into beforehand (prepare()). Only when its own stream says Dolby
+//                  Vision does it follow in the external player while the display stays; any
+//                  other gives the display back first and starts from the top of this list
 //   anything fails libmpv opens the stream where the film was, and the page is told why
 //
 // Beside mpv's own properties the page hears of `exclusive-display` (the display is not the
 // desktop's), `external-fallback` (why libmpv plays instead) and `external-waiting` (why the film
-// stays paused), and of the end reason `closed` (the viewer left the film).
+// stays paused), `external-next` (what prepare() found out), and of the end reason `closed` (the viewer left the film).
 
 #include <QElapsedTimer>
 #include <QObject>
@@ -25,6 +28,7 @@
 #include "bridgecontrol.h"
 #include "dvplayerlink.h"
 #include "exclusivedisplay.h"
+#include "filmprobe.h"
 #include "mpvcontroller.h"
 
 class ExternalPlayer : public QObject, private MpvStandIn {
@@ -44,6 +48,9 @@ public:
         int answer = 2 * 1000;           // for a play or a pause to show in its events
         int end = 10 * 1000;             // for the service to say why the display came back
         int pausedTooLong = 5 * 60 * 1000;
+        int probe = 15 * 1000;           // for a look into the next film
+        int next = 2 * 1000;             // from the end of a film to the next one. The service waits
+                                         // 3 s for it, and settle comes on top
     };
     explicit ExternalPlayer(QObject *parent = nullptr) : ExternalPlayer(Times(), parent) {}
     explicit ExternalPlayer(Times times, QObject *parent = nullptr);
@@ -56,6 +63,8 @@ public:
     QString mode() const { return mode_; }
     void setMode(const QString &mode);
     bool offered() const { return display_.offered(); }
+    // The film the page will most likely open after this one.
+    Q_INVOKABLE void prepare(const QString &url);
 
 signals:
     void changed();
@@ -71,6 +80,7 @@ private:
         Loading,     // the external player opens the stream
         Playing,     // it plays, or is paused
         Adrift,      // the player is gone; the service is about to say why
+        Between,     // it is over, the display waits a moment for the next one
         Suspended,   // the desktop has the display, the film waits here
         Leaving,     // the film is over for us, the display is on its way back
         Returning,   // the same, and libmpv takes the film
@@ -89,6 +99,11 @@ private:
     void displayBack(const QString &reason);
     void letFileGo();
     void takeFilm();
+    void beginFilm();
+    void tellNext(const QString &url, bool dolbyVision);
+    bool nextFits() const;
+    void awaitNext();
+    void takeNext();
     void load();
     void returnToLibmpv();
 
@@ -124,12 +139,16 @@ private:
     QPointer<BridgeControl> control_;
     ExclusiveDisplay display_;
     DvPlayerLink link_;
-    QTimer settle_, deadline_, answer_, pausedTooLong_;
+    FilmProbe probe_;
+    QTimer settle_, deadline_, answer_, pausedTooLong_, between_;
     QString mode_ = QStringLiteral("auto");
     Phase phase_ = Phase::Off;
     quint64 hook_ = 0;         // libmpv waits in it
     bool held_ = false;        // the display is not the desktop's, or about to change hands
     QString endReason_;        // Leaving: what the page hears once the display is back
+
+    FilmProbe::Film next_;     // what prepare() found out
+    bool old_ = false;         // the events are still those of the film before
 
     // The film
     QString url_;

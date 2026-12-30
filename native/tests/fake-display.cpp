@@ -6,6 +6,7 @@
 //   home | back | eof          Home, Back and the end of the film
 //   play | pause               with the remote
 //   error CODE                 the player gives up
+//   profile N                  the Dolby Vision profile it finds in what it loads next; 0: none
 //   yield | endyield           another application wants the desktop, and is done with it
 #include "fakedisplay.h"
 #include <QCoreApplication>
@@ -43,6 +44,7 @@ int main(int argc, char **argv) {
             else if (what == QLatin1String("play")) player.tellState(QStringLiteral("playing"));
             else if (what == QLatin1String("pause")) player.tellState(QStringLiteral("paused"));
             else if (what == QLatin1String("error")) player.end(QStringLiteral("error"), {}, with);
+            else if (what == QLatin1String("profile")) player.profile = with.toInt();
             else if (what == QLatin1String("yield")) display.yield();
             else if (what == QLatin1String("endyield")) display.endYield();
         }

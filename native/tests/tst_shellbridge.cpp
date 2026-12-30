@@ -116,6 +116,10 @@ private slots:
         QCOMPARE(changed.count(), 1);
         bridge.setDolbyVisionMode(QStringLiteral("undefined"));
         QCOMPARE(bridge.dolbyVisionMode(), QStringLiteral("auto"));
+        QSignalSpy next(&bridge, &ShellBridge::nextAnnounced);
+        bridge.prepareNext(QStringLiteral("http://a.example/2.mkv"));
+        QCOMPARE(next.count(), 1);
+        QCOMPARE(next.at(0).at(0).toString(), QStringLiteral("http://a.example/2.mkv"));
     }
 
     void proxyFetch() {

@@ -49,12 +49,18 @@ QString trackOption(const QVariant &value) {
 }
 } // namespace
 
-ExternalPlayer::ExternalPlayer(Times times, QObject *parent) : QObject(parent), times_(times), display_(times.end) {
-    for (QTimer *timer : {&settle_, &deadline_, &answer_, &pausedTooLong_}) timer->setSingleShot(true);
+ExternalPlayer::ExternalPlayer(Times times, QObject *parent) : QObject(parent), times_(times), display_(times.end), probe_(times.probe) {
+    for (QTimer *timer : {&settle_, &deadline_, &answer_, &pausedTooLong_, &between_}) timer->setSingleShot(true);
     connect(&settle_, &QTimer::timeout, this, &ExternalPlayer::load);
     connect(&deadline_, &QTimer::timeout, this, [this] { fail(QStringLiteral("timeout")); });
     connect(&answer_, &QTimer::timeout, this, [this] { pauseAsked_ = false; });
     connect(&pausedTooLong_, &QTimer::timeout, this, [this] { suspend(); });
+    // Nobody opened the next film: the page has heard of the end already.
+    connect(&between_, &QTimer::timeout, this, [this] { leave(QString()); });
+    connect(&probe_, &FilmProbe::seen, this, [this](const FilmProbe::Film &film) {
+        next_ = film;
+        tellNext(film.url, film.dolbyVisionProfile > 0);
+    });
 
     connect(&display_, &ExclusiveDisplay::offeredChanged, this, [this] {
         if (player_ && offered()) player_->setStandIn(this);
@@ -80,7 +86,8 @@ ExternalPlayer::ExternalPlayer(Times times, QObject *parent) : QObject(parent), 
     connect(&link_, &DvPlayerLink::lost, this, [this](const QString &reason) {
         qInfo().noquote() << "External player:" << reason;
         // Before it had the film nobody but us knows that something is wrong.
-        if (loaded_) cutOff();
+        if (phase_ == Phase::Between) leave(QString());
+        else if (loaded_) cutOff();
         else fail(reason);
     });
     connect(&link_, &DvPlayerLink::refused, this, [this](const QString &command, const QString &error) {
@@ -123,6 +130,10 @@ bool ExternalPlayer::passesThrough() const {
 
 bool ExternalPlayer::takeCommand(const QStringList &args) {
     const QString name = args.first();
+    if (name == QLatin1String("loadfile") && nextFits() && args.value(1) == next_.url) {
+        takeNext();
+        return true;
+    }
     if (name == QLatin1String("loadfile") || name == QLatin1String("stop")) {
         // libmpv gets it as well: it opens the next file while the display comes back, and
         // fileOpened() has it wait for that.
@@ -142,6 +153,7 @@ bool ExternalPlayer::takeCommand(const QStringList &args) {
         case Phase::Loading:
         case Phase::Playing:
         case Phase::Adrift:
+        case Phase::Between:
             leave(QString());
             break;
         }
@@ -210,7 +222,8 @@ void ExternalPlayer::choose(const QString &type, const QString &id) {
         }
         report(QStringLiteral("track-list"), tracks_);
     }
-    if (loaded_) link_.send(QStringLiteral("set"), {{audio ? "audio_track" : "subtitle_track", trackChoice(id)}});
+    // auto is what the page sets before it opens the next film, not a choice for this one.
+    if (loaded_ && id != QLatin1String("auto")) link_.send(QStringLiteral("set"), {{audio ? "audio_track" : "subtitle_track", trackChoice(id)}});
 }
 
 // A subtitle file of an add-on. The external player has no way to take one, so this film goes on
@@ -342,11 +355,15 @@ void ExternalPlayer::takeFilm() {
     paused_ = player_->ownProperty(QStringLiteral("pause")).toBool();
     audio_ = trackOption(player_->ownProperty(QStringLiteral("aid")));
     subtitle_ = trackOption(player_->ownProperty(QStringLiteral("sid")));
+    player_->stopFile();
+    letFileGo();
+    beginFilm();
+}
+
+void ExternalPlayer::beginFilm() {
     position_ = 0;
     takeUp_ = false;
     phase_ = Phase::Loading;
-    player_->stopFile();
-    letFileGo();
     report(QStringLiteral("duration"), duration_);
     report(QStringLiteral("track-list"), tracks_);
     report(QStringLiteral("chapter-list"), chapters_);
@@ -354,6 +371,63 @@ void ExternalPlayer::takeFilm() {
     setSeeking(true);
     // The page now seeks to where the film was left the last time.
     settle_.start(times_.settle);
+}
+
+// ---- the next film, without the desktop in between ----
+
+// Only what the stream itself says counts, and it has to be known by the time the film is over.
+void ExternalPlayer::prepare(const QString &url) {
+    next_ = {};
+    probe_.cancel();
+    const bool running = phase_ == Phase::Loading || phase_ == Phase::Playing;
+    if (running && mode_ == QLatin1String("auto") && takesAddress(url)) probe_.look(url);
+    else tellNext(url, false);
+}
+
+void ExternalPlayer::tellNext(const QString &url, bool dolbyVision) {
+    report(QStringLiteral("external-next"), QVariantMap{{"url", url}, {"dolbyVision", dolbyVision}});
+}
+
+// The external player gets no film that is not known to be Dolby Vision. (With an add-on's subtitle
+// file chosen the present one is in the application, and there is no display to keep.)
+bool ExternalPlayer::nextFits() const {
+    return (phase_ == Phase::Playing || phase_ == Phase::Between) && next_.dolbyVisionProfile > 0 && mode_ == QLatin1String("auto");
+}
+
+// The end of a film whose successor fits. The page hears of it at once, saves what it saves at
+// the end of a film and opens the next one.
+void ExternalPlayer::awaitNext() {
+    position_ = position();
+    phase_ = Phase::Between;
+    loaded_ = pauseAsked_ = false;
+    answer_.stop();
+    setSound(QString(), {});
+    between_.start(times_.next);
+    emit player_->endFile(QStringLiteral("eof"), QString());
+}
+
+// The film before goes on until load(): what is still heard of it is not about this one.
+void ExternalPlayer::takeNext() {
+    const FilmProbe::Film film = std::exchange(next_, {});
+    qInfo().noquote() << "External player: the next film, Dolby Vision profile" << film.dolbyVisionProfile;
+    for (QTimer *timer : {&answer_, &between_}) timer->stop();
+    setPaused(false);
+    setBuffering(false);
+    setSeeking(false);
+    setSound(QString(), {});
+    url_ = film.url;
+    tracks_ = film.tracks;
+    chapters_ = film.chapters;
+    duration_ = film.duration;
+    audio_ = subtitle_ = QStringLiteral("auto");
+    error_.clear();
+    loaded_ = pauseAsked_ = false;
+    old_ = true;
+    // The page has a new player object, which has not heard of it.
+    report(QStringLiteral("exclusive-display"), true);
+    report(QStringLiteral("time-pos"), 0.0);
+    deadline_.start(times_.start);
+    beginFilm();
 }
 
 // Needs the connection, and the page to have had its say.
@@ -380,6 +454,10 @@ void ExternalPlayer::displayBack(const QString &reason) {
     setHeld(false);
     // It went without a word before; or the service took it although the player still ran.
     if (phase_ == Phase::Loading || phase_ == Phase::Playing) cutOff();
+    if (phase_ == Phase::Between) {
+        hangUp();
+        phase_ = Phase::Off;
+    }
     if (phase_ == Phase::Adrift) {
         // A player that failed or was cut off (another terminal, the end of the session) is
         // replaced. Everything else (sleep, a locked session) leaves the film paused.
@@ -409,10 +487,12 @@ void ExternalPlayer::cutOff() {
 }
 
 void ExternalPlayer::hangUp() {
-    for (QTimer *timer : {&settle_, &deadline_, &answer_, &pausedTooLong_}) timer->stop();
+    for (QTimer *timer : {&settle_, &deadline_, &answer_, &pausedTooLong_, &between_}) timer->stop();
     position_ = position();
     link_.close();
-    loaded_ = pauseAsked_ = false;
+    loaded_ = pauseAsked_ = old_ = false;
+    next_ = {};
+    probe_.cancel();
     setSound(QString(), {});
 }
 
@@ -449,8 +529,18 @@ void ExternalPlayer::fail(const QString &code) {
 // ---- what the external player says ----
 
 void ExternalPlayer::onEvent(const QString &event, const QJsonObject &body) {
+    if (old_ && event != QLatin1String("key")) {
+        // It ends or is replaced. Home still means Home; the next film starts with `loading`.
+        const QString state = event == QLatin1String("state") ? body.value(event).toString() : QString();
+        if (state == QLatin1String("yielded")) suspend(true);
+        else if (state == QLatin1String("loading")) old_ = false;
+        return;
+    }
     if (event == QLatin1String("state")) {
         onState(body);
+    } else if (event == QLatin1String("video")) {
+        // It looks at the stream itself, before it touches the display.
+        if (body.value(QStringLiteral("dolby_vision_profile")).toInt(-1) == 0) fail(QStringLiteral("not-dolby-vision"));
     } else if (event == QLatin1String("position")) {
         setPosition(body.value(QStringLiteral("position")).toDouble());
     } else if (event == QLatin1String("duration")) {
@@ -546,7 +636,8 @@ void ExternalPlayer::onKey(const QJsonObject &body) {
 
 void ExternalPlayer::onEnd(const QJsonObject &body) {
     const QString reason = body.value(QStringLiteral("reason")).toString();
-    if (reason == QLatin1String("eof")) leave(reason);
+    if (reason == QLatin1String("eof") && nextFits()) awaitNext();
+    else if (reason == QLatin1String("eof")) leave(reason);
     else if (reason == QLatin1String("error")) fail(error_.isEmpty() ? body.value(QStringLiteral("error")).toString() : error_);
     else if (body.value(QStringLiteral("by")).toString() == QLatin1String("key")) leave(QStringLiteral("closed"));
     // Stopped from outside.

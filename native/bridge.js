@@ -98,6 +98,9 @@
         // has the player it is for.
         setDolbyVisionMode: (mode) => native.setDolbyVisionMode(String(mode)),
         dolbyVisionOffered: () => native.dolbyVisionOffered,
+        // The stream that comes after the film that player has now. The answer is mpv's
+        // property `external-next`: { url, dolbyVision }.
+        prepareNext: (url) => native.prepareNext(String(url)),
         // The remote's keys while that player has the display: (key, repeat).
         onRemoteKey: listeners(native.remoteKey),
         onWindowBlur: listeners(native.windowBlur),

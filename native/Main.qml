@@ -29,6 +29,7 @@ Window {
         WebChannel.id: "native"
         videoDiagnostics: videoOutput.diagnostics
         dolbyVisionOffered: externalPlayer.offered
+        onNextAnnounced: (url) => externalPlayer.prepare(url)
     }
 
     MpvController {

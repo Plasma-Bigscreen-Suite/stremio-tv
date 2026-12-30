@@ -242,6 +242,11 @@ void MpvController::setStandIn(MpvStandIn *standIn) {
     standIn_ = standIn;
 }
 
+void MpvController::setFileHook(std::function<void(quint64)> opened) {
+    opened_ = std::move(opened);
+    if (available()) mpv_hook_add(core_->handle, kOpenedHook, "on_preloaded", 0);
+}
+
 void MpvController::continueFile(quint64 hook) { mpv_hook_continue(core_->handle, hook); }
 
 void MpvController::stopFile() { run({QStringLiteral("stop")}); }
@@ -335,6 +340,7 @@ void MpvController::processEvents() {
         case MPV_EVENT_HOOK:
             if (event->reply_userdata != kOpenedHook) break;
             if (standIn_) standIn_->fileOpened(static_cast<mpv_event_hook *>(event->data)->id);
+            else if (opened_) opened_(static_cast<mpv_event_hook *>(event->data)->id);
             else continueFile(static_cast<mpv_event_hook *>(event->data)->id);
             break;
         case MPV_EVENT_SET_PROPERTY_REPLY:
