@@ -1064,8 +1064,9 @@ private slots:
         during(rig);
         QTRY_COMPARE_WITH_TIMEOUT(rig.told("external-fallback"), QVariantList{code}, 15000);
         QVERIFY(rig.inside());
-        // Where it was, without the page having to do anything.
-        QVERIFY2(rig.get("time-pos").toDouble() >= 1.9, qPrintable(rig.get("time-pos").toString()));
+        // Where it was, without the page having to do anything. Where libmpv never let go of the
+        // film its first frame can come before the page's seek; from there 1.9 takes longer than this.
+        QTRY_VERIFY_WITH_TIMEOUT(rig.get("time-pos").toDouble() >= 1.9, 1000);
         QCOMPARE(rig.get("pause").toBool(), false);
         QCOMPARE(rig.loaded.count(), 1);
         QCOMPARE(rig.ended.count(), 0);
