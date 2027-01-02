@@ -448,7 +448,8 @@ function start(shell) {
 
   function fits() {
     return Math.abs(devicePixelRatio - size.scale) < 0.001
-      && Math.abs(innerWidth - size.width / size.scale) <= 1 && Math.abs(innerHeight - size.height / size.scale) <= 1;
+      // The window's whole units and the web engine's whole CSS pixels are both rounded.
+      && Math.abs(innerWidth - size.width / size.scale) < 2 && Math.abs(innerHeight - size.height / size.scale) < 2;
   }
 
   // Nothing of what was told counts any more.

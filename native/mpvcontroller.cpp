@@ -29,6 +29,14 @@ const QSet<QString> kSettable = {
     "audio-device", "audio-spdif", "audio-spdif-pause-bursts",
 };
 
+// What libmpv has to ask its video output for, and waits. With a render loop that draws on the main
+// thread the output may be waiting for this very thread: each read then costs pictures of the film.
+// Whoever needs one of these observes it or asks with mpv_get_property_async.
+const QSet<QString> kAsksTheOutput = {
+    "vo-passes", "display-names", "display-width", "display-height", "display-hidpi-scale",
+    "display-swapchain", "current-window-scale", "window-id", "ambient-light",
+};
+
 // The reply that says the held pause is over.
 constexpr quint64 kPauseReply = 1;
 // The hook that holds an opened file for the stand-in (VideoOutput has 2 and 3).
@@ -270,6 +278,10 @@ QVariant MpvController::getProperty(const QString &name) const {
 
 QVariant MpvController::ownProperty(const QString &name) const {
     if (!available()) return {};
+    if (kAsksTheOutput.contains(name.section(u'/', 0, 0))) {
+        qWarning().noquote() << "Refusing to wait for the video output for mpv property" << name;
+        return {};
+    }
     mpv_node node;
     if (mpv_get_property(core_->handle, name.toUtf8().constData(), MPV_FORMAT_NODE, &node) < 0)
         return {};

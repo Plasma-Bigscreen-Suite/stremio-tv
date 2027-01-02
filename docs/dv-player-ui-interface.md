@@ -201,8 +201,11 @@ The dimming is never drawn into the picture. The shell needs no special case for
 ## 7. When nothing is reported
 
 The page is silent while `devicePixelRatio` is not `scale`, or the viewport differs from `width` x `height`
-by more than one CSS pixel (1707 x 960 is right for 3840 x 2160). It looks again every 100 ms. Once it is right again everything is reported as new pixels. The shell
+by two CSS pixels or more (1707 x 960 is right for 3840 x 2160 at 2.25, and 1708 x 960 for 1920 x 1080 at
+1.125: the window's size and the web engine's viewport are both rounded to whole units). It looks again every 100 ms. Once it is right again everything is reported as new pixels. The shell
 should keep the overlays it has meanwhile.
+
+The first report after `on` comes at once, with a number, also where there is no layer yet.
 
 An idle page sends nothing. While a film plays the seek line changes about once a second, also hidden.
 

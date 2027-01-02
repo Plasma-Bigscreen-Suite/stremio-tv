@@ -387,6 +387,11 @@ flow('pixels are asked for until they are taken, and layers wait for each other'
   got = await ui.reports();
   await check('once it is right again everything is', got.length > 0 && layer(got[0], 'bottom').opacity === 1 && area(layer(got[0], 'bottom').dirty) === area([layer(got[0], 'bottom').rect]), JSON.stringify(got[0]));
   await check('and the ping as well', (await pong()).ready === true);
+  for (const [width, ready] of [[1708, true], [1709, false], [1707, true]]) {
+    await ratio(SCALE, width);
+    await wait(250);
+    await check(`a viewport ${width} wide ${ready ? 'is' : 'is not'} the film's picture`, (await pong()).ready === ready);
+  }
   await ui.shell('set', { width: 1920, height: 1080 });
   await wait();
   await ui.reports();

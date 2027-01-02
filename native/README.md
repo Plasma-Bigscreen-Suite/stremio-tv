@@ -204,6 +204,10 @@ pictures on the thread of the window that drew them: with Qt's threaded render l
 that can abort the application. So it needs the single-threaded loop, whose effect on ordinary
 playback has yet to be measured on a TV.
 
+With that loop mpv's video output may be waiting for the main thread to draw, so **nothing on the
+main thread may wait for the output**: reading `vo-passes` once a second cost 32 to 36 pictures in
+10 s. `MpvController` refuses such properties; observe them or use `mpv_get_property_async`.
+
 | Variable | Effect |
 | --- | --- |
 | `STREMIO_TV_RENDER_LOOP=basic` | Qt Quick draws on one thread (`QSG_RENDER_LOOP`, if set, wins); turns the page's controls on |
@@ -247,6 +251,7 @@ playback has yet to be measured on a TV.
 | `STREMIO_TV_UI=/path/index.html` | load a different UI build |
 | `STREMIO_TV_TEST=1` | enable the screenshot hook used by tests |
 | `STREMIO_TV_RENDER_LOOP`, `STREMIO_TV_PLAYER_UI` | see "The page's controls over an external film" |
+| `STREMIO_TV_PAUSED_MS=8000` | how long a paused film keeps the display (default five minutes) |
 | `STREMIO_TV_HDR_UNTAGGED=1` | with `STREMIO_TV_TEST=1`: use the HDR surface on a compositor without colour management (wrong colours; the tests' compositor has none) |
 | `STREMIO_TV_MPV_LOG=v` | more mpv logging (`v`, `debug`, `trace`); default `warn` |
 | `STREMIO_TV_MPV_OPTIONS="hwdec=no"` | extra mpv options, comma-separated, applied after the defaults |

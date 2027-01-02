@@ -234,7 +234,7 @@ flow('over a Dolby Vision film the player looks as it does in the window', async
   fs.writeFileSync(film, Buffer.from(still.split(',')[1], 'base64'));
   const shots = new Set();
   const size = await inWindow.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]);
-  await check('the window has the television\'s layout', size[0] >= 1706 && size[0] <= 1707 && size[1] === 960 && size[2] === RATIO, size.join());
+  await check('the window has the television\'s layout', Math.abs(size[0] - 1707) <= 1 && size[1] === 960 && size[2] === RATIO, size.join());
   await scenes(ui, async (name) => {
     await ui.page.waitForTimeout(300);
     await holdAnimations(ui.page);

@@ -1,6 +1,6 @@
 # Player UI over a Dolby Vision film: notes of the native side
 
-The contract is `docs/dv-player-ui-interface.md` on the page's branch, and what it says wins. This
+The contract is `docs/dv-player-ui-interface.md`, and what it says wins. This
 file says how the shell keeps it and what it assumes where the contract leaves room.
 
 ## How the shell keeps it

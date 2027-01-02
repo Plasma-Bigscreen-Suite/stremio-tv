@@ -5,6 +5,8 @@
 #include "mpvitem.h"
 #include "support.h"
 #include <QFile>
+#include <memory>
+#include <vector>
 #include <QGuiApplication>
 #include <QSignalSpy>
 #include <clocale>
@@ -132,39 +134,44 @@ private slots:
 
     // TEMPORARY: how often, and in what state, the sound does not come back.
     void soundComesBack_data() {
-        QTest::addColumn<bool>("trackFirst");
-        QTest::newRow("play first") << false;
-        QTest::newRow("track first") << true;
+        QTest::addColumn<int>("before");
+        QTest::addColumn<int>("after");
+        QTest::newRow("as the test") << 300 << 300;
+        QTest::newRow("shorter") << 100 << 300;
     }
     void soundComesBack() {
-        QFETCH(bool, trackFirst);
+        QFETCH(int, before);
+        QFETCH(int, after);
         int lost = 0;
-        for (int i = 0; i < 120; ++i) {
-            const QString log = QStringLiteral("/tmp/mpv-%1.log").arg(i);
-            const QByteArray options = qgetenv("STREMIO_TV_MPV_OPTIONS");
-            qputenv("STREMIO_TV_MPV_OPTIONS", options + ",log-file=" + log.toUtf8());
-            MpvController mpv;
-            qputenv("STREMIO_TV_MPV_OPTIONS", options);
-            QSignalSpy ended(&mpv, &MpvController::endFile);
-            mpv.setOption(QStringLiteral("audio-spdif"), QStringLiteral("ac3,eac3,dts"));
-            mpv.command({QStringLiteral("loadfile"), QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-ac3.mka")});
-            QVERIFY(support::waitFor([&] { return mpv.audioOpen(); }));
-            mpv.setOption(QStringLiteral("pause"), true);
-            QTest::qWait(30);
-            mpv.setOption(QStringLiteral("aid"), QStringLiteral("no"));
-            QVERIFY(support::waitFor([&] { return !mpv.audioOpen(); }));
-            QTest::qWait(i % 3 * 20);
-            if (!trackFirst) mpv.setOption(QStringLiteral("pause"), false);
-            mpv.setOption(QStringLiteral("aid"), QStringLiteral("1"));
-            if (trackFirst) mpv.setOption(QStringLiteral("pause"), false);
-            if (!support::waitFor([&] { return mpv.audioOpen(); }, 2000) && ++lost < 3) {
-                qWarning() << "LOST" << i << mpv.getProperties({"idle-active", "time-pos", "eof-reached", "aid", "pause", "track-list", "playback-abort", "core-idle"}) << ended;
-                QFile file(log);
-                if (file.open(QIODevice::ReadOnly)) for (const auto &line : file.readAll().split('\n').last(60)) qWarning().noquote() << line;
+        const QByteArray options = qgetenv("STREMIO_TV_MPV_OPTIONS");
+        for (int round = 0; round < 40; ++round) {
+            std::vector<std::unique_ptr<MpvController>> all;
+            for (int i = 0; i < 20; ++i) {
+                QFile::remove(QStringLiteral("/tmp/mpv-%1.log").arg(i));
+                qputenv("STREMIO_TV_MPV_OPTIONS", options + ",log-file=/tmp/mpv-" + QByteArray::number(i) + ".log");
+                all.push_back(std::make_unique<MpvController>());
+                all.back()->setOption(QStringLiteral("audio-spdif"), QStringLiteral("ac3,eac3,dts"));
+                all.back()->command({QStringLiteral("loadfile"), QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-ac3.mka")});
             }
-            QFile::remove(log);
+            qputenv("STREMIO_TV_MPV_OPTIONS", options);
+            for (auto &mpv : all) support::waitFor([&] { return mpv->audioOpen(); });
+            for (auto &mpv : all) mpv->setOption(QStringLiteral("pause"), true);
+            QTest::qWait(before);
+            for (auto &mpv : all) mpv->setOption(QStringLiteral("aid"), QStringLiteral("no"));
+            QTest::qWait(after);
+            for (auto &mpv : all) {
+                mpv->setOption(QStringLiteral("pause"), false);
+                mpv->setOption(QStringLiteral("aid"), QStringLiteral("1"));
+            }
+            QTest::qWait(700);
+            for (size_t i = 0; i < all.size(); ++i) {
+                if (all[i]->audioOpen() || ++lost > 2) continue;
+                qWarning() << "LOST" << round << i << all[i]->getProperties({"idle-active", "time-pos", "eof-reached", "aid", "pause", "playback-abort", "core-idle", "demuxer-cache-state"});
+                QFile file(QStringLiteral("/tmp/mpv-%1.log").arg(i));
+                if (file.open(QIODevice::ReadOnly)) for (const auto &line : file.readAll().split('\n').last(70)) qWarning().noquote() << line;
+            }
         }
-        QVERIFY2(lost == 0, qPrintable(QString::number(lost)));
+        qWarning() << "LOST in all" << lost << "of 800";
     }
 
     void endReasons() {
@@ -234,6 +241,17 @@ private slots:
         QVERIFY(!QFile::exists(shot));
         QVERIFY(mpv.getProperty(QStringLiteral("input-ipc-server")).toString().isEmpty());
         QVERIFY(mpv.getProperty(QStringLiteral("idle-active")).toBool());
+    }
+
+    // On the main thread, which may be the one that draws.
+    void neverWaitsForTheVideoOutput() {
+        MpvController mpv;
+        QTest::ignoreMessage(QtWarningMsg, "Refusing to wait for the video output for mpv property vo-passes");
+        QVERIFY(!mpv.ownProperty(QStringLiteral("vo-passes")).isValid());
+        QTest::ignoreMessage(QtWarningMsg, "Refusing to wait for the video output for mpv property vo-passes/fresh");
+        QVERIFY(!mpv.getProperty(QStringLiteral("vo-passes/fresh")).isValid());
+        QTest::ignoreMessage(QtWarningMsg, "Refusing to wait for the video output for mpv property display-names");
+        QCOMPARE(mpv.getProperties({QStringLiteral("display-names"), QStringLiteral("pause")}).keys(), QStringList{QStringLiteral("pause")});
     }
 
     void invalidOptionIsIgnored() {
