@@ -11,6 +11,8 @@
 // Key handlers: pushKeyHandler(fn) lets a screen intercept keys before the
 // engine (the player uses this). Return true from fn to consume the event.
 
+import { jumps } from './picture.js';
+
 const BACK_KEYS = ['Escape', 'Backspace', 'BrowserBack', 'GoBack', 'XF86Back', 'SoftLeft'];
 const ENTER_KEYS = ['Enter', 'NumpadEnter', 'Select', ' '];
 
@@ -185,6 +187,7 @@ const glides = new WeakMap(); // container -> running glide
 
 function glideTo(box, top) {
   top = Math.min(top, box.scrollHeight - box.clientHeight);
+  if (jumps(box)) { box.scrollTo({ top, behavior: 'instant' }); return; }
   let g = glides.get(box);
   if (!g) {
     if (Math.abs(box.scrollTop - top) < 1) return;

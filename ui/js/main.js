@@ -9,6 +9,7 @@ import { chooseProfile } from './profiles.js';
 import { isPlayerOpen } from './player.js';
 import { initHomeAssistant } from './homeassistant.js';
 import { initBridgeControl } from './bridgecontrol.js';
+import { initPicture } from './picture.js';
 import { forgetSavedSession } from './stremio-api.js';
 
 import * as home from './screens/home.js';
@@ -156,6 +157,7 @@ async function boot() {
   });
   wireSidebar();
   initHomeAssistant();
+  initPicture();
   forgetSavedSession();
   // Re-render the underlying screen when playback ends so Resume buttons and
   // Continue Watching rows reflect the new progress.
