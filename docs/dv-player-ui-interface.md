@@ -30,7 +30,7 @@ picture: picture ? {
 |---|---|---|---|
 | `state` | shell to page | property (map), notify `stateChanged` | section 2 |
 | `taken(int mark)` | shell to page | signal | the pixels of that report have been read (section 5) |
-| `resync()` | shell to page | signal | the shell or the player lost its copies: everything is sent again |
+| `resync()` | shell to page | signal | the shell or the player lost its copies, or no picture with the newest number came: everything is sent again, under a new number |
 | `ping(int n)` | shell to page | signal | section 8 |
 | `report(map)` | page to shell | method | section 3 |
 | `pong(int n, map)` | page to shell | method | section 8 |
@@ -60,7 +60,9 @@ back by itself.
 3. `state.on` true.
 
 **Order when the display comes back** (must): the view moves into the window and has the focus again;
-`state.on` false; `exclusive-display` false. The page also ignores `blur` while `on` is set.
+`state.on` false; `exclusive-display` false. The page also ignores `blur` while `on` is set, so
+`exclusive-display` may turn false first where the display is back before the desktop has an output.
+What counts is that `on` stays set until the view has the focus in its window.
 
 When the external player takes its controls back (Back held for 2 s, or its watchdog), the shell sets
 `on` false and keeps `exclusive-display`. The film goes on, the page stops reporting.

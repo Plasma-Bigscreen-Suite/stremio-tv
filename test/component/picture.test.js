@@ -207,6 +207,15 @@ flow('the page reports its layers and what changes in them', async ({ check, cle
   await check('what shows is compared now and then, every 2 s at most', got.length >= 1 && got.length <= 3
     && got.every((r) => layer(r, 'bottom').check.length === 1 && !layer(r, 'bottom').dirty.length), JSON.stringify(got));
 
+  // ---- keys that come as events of the view ----
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(50);
+  got = await ui.reports();
+  await check('a key event does the same as a forwarded key', layer(got[0], 'bottom')?.opacity === 0, JSON.stringify(got));
+  await page.keyboard.press('ArrowUp');
+  await page.waitForTimeout(700);
+  await ui.reports();
+
   // ---- the focus ----
   await ui.key('ArrowRight', 400);
   got = await ui.reports();
