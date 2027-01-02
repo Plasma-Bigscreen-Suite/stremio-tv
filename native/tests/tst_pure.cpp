@@ -1,5 +1,6 @@
 // Unit tests: the shell's pure functions (no sockets, no bus, no player).
 #include "dynamicrange.h"
+#include "filmpace.h"
 #include "homeassistant.h"
 #include "mpvcontroller.h"
 #include "mpvrenderer.h"
@@ -351,6 +352,30 @@ private slots:
         QCOMPARE(nativeBufferSize({1280, 720}, 2.25, tv), QSize(2880, 1620)); // a window
         QCOMPARE(nativeBufferSize({1280, 720}, 1.5, {}), QSize(1920, 1080));  // unknown output
         QCOMPARE(nativeBufferSize({0, 0}, 1, {}), QSize(1, 1));
+    }
+
+    // ---- the film's pictures with the page's over them ----
+
+    void filmPace() {
+        FilmPace pace;
+        // Not known yet what this film does by itself.
+        QCOMPARE(pace.judge(10, true, {{"menu", 1000}}), QString());
+        QCOMPARE(pace.judge(23.5, false, {}), QString());
+        QCOMPARE(pace.judge(24, false, {}), QString());
+        // Once is nothing, and neither is twice with a good look between.
+        QCOMPARE(pace.judge(20, true, {{"menu", 1000}}), QString());
+        QCOMPARE(pace.judge(23.5, true, {{"menu", 1000}}), QString());
+        QCOMPARE(pace.judge(20, true, {{"menu", 1000}}), QString());
+        QCOMPARE(pace.calm(), QStringList());
+        QCOMPARE(pace.judge(20, true, {{"menu", 1000}, {"bottom", 50}}), QStringLiteral("menu"));
+        QCOMPARE(pace.judge(20, true, {{"menu", 1000}, {"bottom", 50}}), QString());
+        QCOMPARE(pace.judge(20, true, {{"menu", 1000}, {"bottom", 50}}), QStringLiteral("bottom"));
+        QCOMPARE(pace.calm(), (QStringList{"menu", "bottom"}));
+        // What stands still has nothing to leave out.
+        QCOMPARE(pace.judge(20, true, {}), QString());
+        QCOMPARE(pace.judge(20, true, {}), QString());
+        pace.reset();
+        QCOMPARE(pace.calm(), QStringList());
     }
 };
 

@@ -13,7 +13,7 @@ foreach(source IN LISTS STREMIO_TV_OWN_SOURCES)
     endif()
 endforeach()
 
-add_library(stremio-tv-testlib STATIC ${own_sources} ../phonesetup_p.h
+add_library(stremio-tv-testlib STATIC ${own_sources} ../phonesetup_p.h ../picturechannel.h
     ../third_party/qrcodegen/qrcodegen.cpp ../third_party/qrcodegen/qrcodegen.hpp)
 target_include_directories(stremio-tv-testlib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_definitions(stremio-tv-testlib PUBLIC
@@ -47,4 +47,4 @@ endforeach()
 
 # The display service and the external player as a program, for test/integration.
 qt_add_executable(fake-display fake-display.cpp fakedisplay.h)
-target_link_libraries(fake-display PRIVATE Qt6::DBus Qt6::Network)
+target_link_libraries(fake-display PRIVATE Qt6::DBus Qt6::Network Qt6::Gui)

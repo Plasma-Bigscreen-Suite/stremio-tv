@@ -1256,6 +1256,69 @@ private slots:
         QCOMPARE(display.calls, QStringList());
     }
 
+    // ---- the page's controls in its picture (PlayerUi) ----
+
+    void forwardedKeys() {
+        Rig rig;
+        QSignalSpy remote(&rig.external, &ExternalPlayer::remoteKey), held(&rig.external, &ExternalPlayer::heldChanged),
+            gone(&rig.external, &ExternalPlayer::hungUp);
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        QCOMPARE(held.count(), 1);
+        rig.external.setForwarding(true);
+        rig.external.setForwarding(true);
+        for (const char *action : {"down", "repeat", "up"}) rig.display.player.key("KEY_LEFT", false, action);
+        rig.display.player.key("KEY_PLAYPAUSE", true);
+        rig.display.player.key("KEY_INFO", false, "up");
+        QTRY_COMPARE(remote.count(), 4);
+        QCOMPARE(remote.at(1).at(0).toString(), QStringLiteral("KEY_LEFT"));
+        QCOMPARE(remote.at(1).at(1).toString(), QStringLiteral("repeat"));
+        QCOMPARE(rig.keys.count(), 0);
+        rig.external.setForwarding(false);
+        rig.display.player.key("KEY_LEFT");
+        QTRY_COMPARE(rig.keys.count(), 1);
+        QCOMPARE(remote.count(), 4);
+        rig.display.player.home();
+        QVERIFY(rig.suspended());
+        QCOMPARE(held.count(), 2);
+        QVERIFY(gone.count() > 0);
+    }
+
+    void subtitlePlace_data() {
+        QTest::addColumn<bool>("can");
+        QTest::newRow("a player that can") << true;
+        QTest::newRow("one from before") << false;
+    }
+    void subtitlePlace() {
+        QFETCH(bool, can);
+        Rig rig;
+        auto &player = rig.display.player;
+        player.takesPictures = can;
+        rig.mpv.setOption("sub-scale", 1.5);
+        rig.mpv.setOption("sub-margin-y", 200);
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        const auto said = [&](const char *name) { return player.last("set").value(QLatin1String(name)); };
+        if (!can) {
+            rig.external.setForwarding(true);
+            QTest::qWait(200);
+            QVERIFY(player.last("set").isEmpty());
+            return;
+        }
+        QTRY_COMPARE(said("subtitle_scale").toDouble(), 1.5);
+        // Out of the way of controls that are not there.
+        QCOMPARE(said("subtitle_margin_y").toInt(), 34);
+        rig.external.setForwarding(true);
+        QTRY_COMPARE(said("subtitle_margin_y").toInt(), 200);
+        rig.mpv.setOption("sub-align-x", "left");
+        QTRY_COMPARE(said("subtitle_align_x").toString(), QStringLiteral("left"));
+        rig.mpv.setOption("sub-scale", 20);
+        QTRY_COMPARE(said("subtitle_scale").toDouble(), 4.0);
+        rig.external.setForwarding(false);
+        QTRY_COMPARE(said("subtitle_margin_y").toInt(), 34);
+        QCOMPARE(said("subtitle_align_x").toString(), QStringLiteral("center"));
+    }
+
     // ---- what others see, and must not see ----
 
     void theControlHook() {

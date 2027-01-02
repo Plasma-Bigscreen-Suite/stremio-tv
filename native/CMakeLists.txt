@@ -6,18 +6,18 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(STREMIO_TV_APP_ID "io.github.shreyasajj.StremioTV" CACHE STRING "Desktop file / Wayland app id")
 
 # From Qt 6.10 on the private headers (the window's wl_surface) are a package of their own.
-find_package(Qt6 6.5 REQUIRED COMPONENTS Gui)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Gui)
 if(Qt6_VERSION VERSION_GREATER_EQUAL 6.10)
     find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 endif()
-find_package(Qt6 6.5 REQUIRED COMPONENTS Quick Qml Network OpenGL WebEngineCore WebEngineQuick WebChannel DBus)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Quick Qml Network OpenGL WebEngineCore WebEngineQuick WebChannel DBus)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MPV REQUIRED IMPORTED_TARGET mpv)
 pkg_check_modules(MOSQUITTO REQUIRED IMPORTED_TARGET libmosquitto)
 pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
 add_subdirectory(third_party/wayland-protocols)
 
-qt_standard_project_setup(REQUIRES 6.5)
+qt_standard_project_setup(REQUIRES 6.6)
 
 qt_add_executable(stremio-tv-native main.cpp)
 qt_add_qml_module(stremio-tv-native
@@ -37,6 +37,15 @@ qt_add_qml_module(stremio-tv-native
         exclusivedisplay.cpp exclusivedisplay.h
         filmprobe.cpp filmprobe.h
         externalplayer.cpp externalplayer.h
+        sealedimage.cpp sealedimage.h
+        playeroverlays.cpp playeroverlays.h
+        picturewindow.cpp picturewindow.h
+        pagelayers.cpp pagelayers.h
+        picturechannel.h
+        viewswitch.cpp viewswitch.h
+        remotekeys.cpp remotekeys.h
+        filmpace.cpp filmpace.h
+        playerui.cpp playerui.h
         embedreferrer.cpp embedreferrer.h
         bridgecontrol.cpp bridgecontrol.h
         mpris.cpp mpris.h
@@ -64,7 +73,8 @@ endif()
 # written when the process ends.
 option(STREMIO_TV_COVERAGE "Instrument the shell for line coverage" OFF)
 set(STREMIO_TV_OWN_SOURCES mpvcontroller.cpp mpvitem.cpp dynamicrange.cpp hdrsurface.cpp videooutput.cpp shellbridge.cpp embedreferrer.cpp
-    bridgecontrol.cpp mpris.cpp homeassistant.cpp phonesetup.cpp dvplayerlink.cpp exclusivedisplay.cpp filmprobe.cpp externalplayer.cpp)
+    bridgecontrol.cpp mpris.cpp homeassistant.cpp phonesetup.cpp dvplayerlink.cpp exclusivedisplay.cpp filmprobe.cpp externalplayer.cpp
+    sealedimage.cpp playeroverlays.cpp picturewindow.cpp pagelayers.cpp viewswitch.cpp remotekeys.cpp filmpace.cpp playerui.cpp)
 if(STREMIO_TV_COVERAGE)
     target_compile_options(stremio-tv-native PRIVATE --coverage -O0 -fprofile-update=atomic)
     target_link_options(stremio-tv-native PRIVATE --coverage)

@@ -72,8 +72,22 @@ public:
     // The film the page will most likely open after this one.
     Q_INVOKABLE void prepare(const QString &url);
 
+    // For the page's own controls in the film's picture (PlayerUi):
+    // the connection, which carries pictures one way and every key the other,
+    DvPlayerLink *link() { return &link_; }
+    // whether the display is not the desktop's, or about to change hands,
+    bool held() const { return held_; }
+    // and who the keys are for: forwarded ones go to remoteKey() and not to keyPressed().
+    void setForwarding(bool forwarding);
+
 signals:
     void changed();
+    // held() is another. Before the display is asked for, and after it is back.
+    void heldChanged();
+    // The connection is no longer there, and with it the player's film.
+    void hungUp();
+    // A key as the external player names it (KEY_OK), and what became of it: down, repeat, up.
+    void remoteKey(const QString &key, const QString &action);
     void offeredChanged();
     // The external player reads the remote while it has the display. A key it has no use for,
     // under the name a web page knows it by: the page treats it as if it had been pressed there.
@@ -137,6 +151,7 @@ private:
     void setHeld(bool held);
     void choose(const QString &type, const QString &id);
     void addSubtitle(const QStringList &args);
+    void placeSubtitles();
     QVariantMap subtitleFile() const;
     void report(const QString &name, const QVariant &value);
     bool passesThrough() const;
@@ -153,6 +168,7 @@ private:
     bool takesDelay_ = true;   // the player at the other end, as far as it has said
     Phase phase_ = Phase::Off;
     quint64 hook_ = 0;         // libmpv waits in it
+    bool forwarding_ = false;  // the keys are for the page's controls in the picture
     bool held_ = false;        // the display is not the desktop's, or about to change hands
     QString endReason_;        // Leaving: what the page hears once the display is back
 
@@ -162,6 +178,9 @@ private:
     // The film
     QString url_;
     bool loaded_ = false;      // the external player has been told of it
+    bool placesSubtitles_ = false; // this external player can do that
+    QVariantMap subtitleOptions_; // as the page set them, by mpv's names
+    QJsonObject placed_;       // how it was told to, for this film
     bool paused_ = false;
     bool pauseAsked_ = false;  // its events do not show the last play or pause yet
     bool takeUp_ = false;      // it was playing when another application asked for the display
