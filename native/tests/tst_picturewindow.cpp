@@ -49,7 +49,7 @@ struct Rig {
     }
     bool start(const PictureWindow::Layout &layout) {
         if (!scene || !pictures.prepare()) return false;
-        pictures.setLayout(layout, nullptr);
+        pictures.setLayout(layout);
         scene->setParentItem(pictures.window()->contentItem());
         pictures.setRate(100);
         pictures.setDrawing(true);
@@ -135,12 +135,12 @@ private slots:
         rig.want = {{0, 0, 45, 22}};
         QVERIFY(rig.start({{200, 100}, 1.5}));
         QVERIFY(rig.settled());
-        QCOMPARE(rig.pictures.window()->effectiveDevicePixelRatio(), 1.5);
+        QCOMPARE(rig.pictures.window()->devicePixelRatio(), 1.5);
         const int before = rig.asked;
         QWindowPrivate::get(rig.pictures.window())->devicePixelRatio = 1;
         QEvent changed(QEvent::DevicePixelRatioChange);
         QCoreApplication::sendEvent(rig.pictures.window(), &changed);
-        QCOMPARE(rig.pictures.window()->effectiveDevicePixelRatio(), 1.5);
+        QCOMPARE(rig.pictures.window()->devicePixelRatio(), 1.5);
         // What is drawn right after it is not read.
         QTest::qWait(50);
         QCOMPARE(rig.asked, before);
@@ -150,7 +150,7 @@ private slots:
         rig.pictures.setDrawing(false);
         QWindowPrivate::get(rig.pictures.window())->devicePixelRatio = 1;
         QCoreApplication::sendEvent(rig.pictures.window(), &changed);
-        QCOMPARE(rig.pictures.window()->effectiveDevicePixelRatio(), 1.0);
+        QCOMPARE(rig.pictures.window()->devicePixelRatio(), 1.0);
     }
 
     void stopAndGoOn() {
@@ -168,7 +168,7 @@ private slots:
         QCOMPARE(rig.pictures.overdue(), 0);
         rig.pictures.wanted = wanted;
         rig.read.clear();
-        rig.pictures.setLayout({{200, 100}, 2}, nullptr);
+        rig.pictures.setLayout({{200, 100}, 2});
         rig.want = {{0, 0, 41, 21}};
         rig.pictures.setDrawing(true);
         QTRY_VERIFY(!rig.read.isEmpty());

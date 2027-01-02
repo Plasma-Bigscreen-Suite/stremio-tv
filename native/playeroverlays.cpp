@@ -225,7 +225,8 @@ void PlayerOverlays::send() {
     for (auto it = layers_.cbegin(); it != layers_.cend(); ++it)
         (it->want.opacity > 0 || it->shown.as.opacity > 0 ? seen : later) << it.key();
     bool more = false;
-    for (const QString &name : seen + later)
+    // The player counts what it has change by change: room is made before it is used.
+    for (const QString &name : crowded_ ? later + seen : seen + later)
         if (batch.room() == 0 || !put(name, layers_[name], batch)) more = true;
     if (batch.ops.isEmpty()) {
         // No memory for a picture: perhaps later.

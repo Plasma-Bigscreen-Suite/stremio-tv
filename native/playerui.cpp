@@ -106,8 +106,8 @@ void PlayerUi::onHeld() {
     ready_ = pictures_.prepare();
     keys_.setWindow(pictures_.window());
     if (!switch_) switch_ = std::make_unique<ReparentingSwitch>(view_, &pictures_);
-    shown_ = view_->window();
-    window_ = {shown_->size(), shown_->effectiveDevicePixelRatio()};
+    const QQuickWindow *shown = view_->window();
+    window_ = {shown->size(), shown->effectiveDevicePixelRatio()};
 }
 
 void PlayerUi::comeBack() {
@@ -134,7 +134,7 @@ void PlayerUi::layOut() {
         layout.ratio = double(film_.width()) / layout.units.width();
         layout.units.setHeight(qCeil(film_.height() / layout.ratio));
     }
-    pictures_.setLayout(layout, shown_);
+    pictures_.setLayout(layout);
     pictures_.setRate(refresh_);
     overlays_->setBudget(refresh_ < kSlowFilm ? kSlowBytes : kFastBytes);
     state_.insert(QStringLiteral("width"), film_.width());

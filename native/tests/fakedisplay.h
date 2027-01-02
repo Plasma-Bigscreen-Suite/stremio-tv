@@ -394,10 +394,13 @@ private:
         qint64 bytes = 0;
         if (error.isEmpty() && (ops.isEmpty() || ops.size() > 8)) error = QStringLiteral("bad-value");
         if (error.isEmpty() && !held) error = QStringLiteral("no-film");
-        for (int i = 0; error.isEmpty() && i < ops.size(); ++i) error = takeOp(ops.at(i).toObject(), next, left, bytes);
-        qint64 pixels = 0;
-        for (const Overlay &overlay : std::as_const(next)) pixels += qint64(overlay.pixels.width()) * overlay.pixels.height();
-        if (error.isEmpty() && (next.size() > 16 || pixels > roomFor)) error = QStringLiteral("too-many");
+        for (int i = 0; error.isEmpty() && i < ops.size(); ++i) {
+            error = takeOp(ops.at(i).toObject(), next, left, bytes);
+            // Counted after each of them: what leaves later in the batch makes no room yet.
+            qint64 pixels = 0;
+            for (const Overlay &overlay : std::as_const(next)) pixels += qint64(overlay.pixels.width()) * overlay.pixels.height();
+            if (error.isEmpty() && (next.size() > 16 || pixels > roomFor)) error = QStringLiteral("too-many");
+        }
         for (const int file : std::as_const(files)) ::close(file);
         if (!error.isEmpty()) {
             refused << error;

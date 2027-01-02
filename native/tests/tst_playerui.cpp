@@ -98,10 +98,10 @@ struct Rig {
     BridgeControl control;
     ExternalPlayer external{quick()};
     Page page{&engine};
+    QStringList order;
     QQuickWindow window;
     PlayerUi ui{brisk()};
     QSignalSpy keys{&external, &ExternalPlayer::keyPressed};
-    QStringList order;
     FakeDvPlayer &player = display.player;
 
     explicit Rig(QSize size = {640, 360}) {

@@ -14,7 +14,6 @@
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
-#include <QPointer>
 #include <QQuickRenderControl>
 #include <QQuickWindow>
 #include <QRect>
@@ -47,8 +46,7 @@ public:
     // Takes hold of the GPU, which is not certain to be possible once the display is another
     // program's. False: this machine cannot.
     bool prepare();
-    // real: the window that is shown, as far as the items in this one ask for it.
-    void setLayout(const Layout &layout, QWindow *real);
+    void setLayout(const Layout &layout);
     QQuickWindow *window() { return window_.get(); }
 
     // Draws whenever something in it changes, at most so many times a second.
@@ -68,11 +66,6 @@ protected:
     bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
-    class Control : public QQuickRenderControl {
-    public:
-        QPointer<QWindow> real;
-        QWindow *renderWindow(QPoint *offset) override;
-    };
     struct Reading {
         GLuint buffer = 0;
         GLsync fence = nullptr;
@@ -86,7 +79,9 @@ private:
 
     std::unique_ptr<QOpenGLContext> context_;
     std::unique_ptr<QOffscreenSurface> surface_;
-    std::unique_ptr<Control> control_;
+    // Without a window that it draws for (renderWindow()): Qt Quick would take that one's ratio, which
+    // is another one as soon as the output is gone.
+    std::unique_ptr<QQuickRenderControl> control_;
     std::unique_ptr<QQuickWindow> window_;
     std::unique_ptr<QOpenGLFramebufferObject> target_;
     QOpenGLExtraFunctions *gl_ = nullptr;

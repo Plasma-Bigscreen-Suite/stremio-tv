@@ -11,11 +11,6 @@ namespace {
 constexpr int kUnsteadyMs = 100;
 } // namespace
 
-QWindow *PictureWindow::Control::renderWindow(QPoint *offset) {
-    if (offset) *offset = QPoint();
-    return real;
-}
-
 PictureWindow::PictureWindow(QObject *parent) : QObject(parent) {
     for (QTimer *timer : {&timer_, &poll_}) timer->setTimerType(Qt::PreciseTimer);
     timer_.setSingleShot(true);
@@ -49,7 +44,7 @@ bool PictureWindow::prepare() {
     const bool created = context_->create();
     surface_->setFormat(context_->format());
     surface_->create();
-    control_ = std::make_unique<Control>();
+    control_ = std::make_unique<QQuickRenderControl>();
     auto window = std::make_unique<QQuickWindow>(control_.get());
     window->setColor(Qt::transparent);
     window->setGraphicsDevice(QQuickGraphicsDevice::fromOpenGLContext(context_.get()));
@@ -68,9 +63,8 @@ bool PictureWindow::prepare() {
     return true;
 }
 
-void PictureWindow::setLayout(const Layout &layout, QWindow *real) {
+void PictureWindow::setLayout(const Layout &layout) {
     layout_ = layout;
-    control_->real = real;
     context_->makeCurrent(surface_.get());
     QWindowPrivate::get(window_.get())->devicePixelRatio = layout.ratio;
     window_->setGeometry(QRect(QPoint(0, 0), layout.units));

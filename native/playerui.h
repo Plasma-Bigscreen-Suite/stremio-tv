@@ -97,8 +97,7 @@ private:
     std::unique_ptr<PageLayers> layers_;
     std::unique_ptr<ViewSwitch> switch_;
 
-    QPointer<QQuickWindow> shown_;  // where the view belongs
-    PictureWindow::Layout window_;  // how the page is laid out there
+    PictureWindow::Layout window_;  // how the page is laid out in the window that is shown
     QVariantMap state_;             // what the page knows
     QSize film_;                    // the picture the display has
     double refresh_ = 0;
