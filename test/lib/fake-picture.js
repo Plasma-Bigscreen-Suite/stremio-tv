@@ -41,10 +41,16 @@ class FakePlayer {
 
   picture() { return this.page.screenshot({ omitBackground: true, animations: 'allow', caret: 'initial' }); }
 
-  // One picture: true when it brought something new.
+  // One picture: true when it brought something new. None is taken while nothing was reported: on a slow
+  // machine one costs seconds. The wait is long enough for the page to ask for its comparison (300 ms).
   async frame() {
+    if (!this.owed && !(await this.page.evaluate(() => window.__fakePicture.reports.length))) {
+      await this.page.waitForTimeout(250);
+      return false;
+    }
     const png = await this.picture();
-    const mark = await this.ask('take', png, await this.page.evaluate(() => window.__fakePicture.reports.splice(0)));
+    const { mark, newest } = await this.ask('take', png, await this.page.evaluate(() => window.__fakePicture.reports.splice(0)));
+    this.owed = mark !== newest;
     if (mark === null) return false;
     await this.page.evaluate((m) => window.__fakePicture.taken(m), mark);
     return true;
@@ -74,7 +80,8 @@ function take(png, reports) {
   const last = state.reports.at(-1);
   const mark = last && readMark(png, last.markAt);
   const report = state.reports.findLast((r) => r.mark === mark);
-  if (!report || report === state.applied) return null;
+  const newest = last?.mark ?? null;
+  if (!report || report === state.applied) return { mark: null, newest };
   state.applied = report;
   const old = state.layers;
   state.layers = new Map(report.layers.map((layer) => {
@@ -96,7 +103,7 @@ function take(png, reports) {
     for (const rect of layer.check || []) copy(rect, true);
     return [layer.id, { ...layer, pixels }];
   }));
-  return mark;
+  return { mark, newest };
 }
 
 // A still of a film: nothing uniform, so that a hole or a second blending shows.
