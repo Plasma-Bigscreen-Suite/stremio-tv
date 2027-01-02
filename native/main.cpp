@@ -1,4 +1,5 @@
 #include "bridgecontrol.h"
+#include "playerui.h"
 #include "videooutput.h"
 #include <QGuiApplication>
 #include <QDBusConnection>
@@ -25,6 +26,8 @@ int main(int argc, char **argv) {
 #endif
     // MpvVideo renders with OpenGL; make Qt Quick use it on Wayland and X11.
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+    // Only when the environment says so: Qt's own choice draws on a thread of its own.
+    PlayerUi::chooseRenderLoop();
     // TV boxes: play without a click. Merged with any user-provided flags.
     qputenv("QTWEBENGINE_CHROMIUM_FLAGS",
             qgetenv("QTWEBENGINE_CHROMIUM_FLAGS") + " --autoplay-policy=no-user-gesture-required");

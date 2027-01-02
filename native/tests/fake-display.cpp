@@ -8,6 +8,10 @@
 //   error CODE                 the player gives up
 //   profile N                  the Dolby Vision profile it finds in what it loads next; 0: none
 //   yield | endyield           another application wants the desktop, and is done with it
+//   keys silent|back           it takes the keys back from the page, and why
+//   crash                      it is gone in the middle of the film
+//   look FILE                  the pictures over the film, on black, as a PNG; answered with
+//                              {"look": ...}: their names and what was counted
 #include "fakedisplay.h"
 #include <QCoreApplication>
 #include <QSocketNotifier>
@@ -47,6 +51,16 @@ int main(int argc, char **argv) {
             else if (what == QLatin1String("profile")) player.profile = with.toInt();
             else if (what == QLatin1String("yield")) display.yield();
             else if (what == QLatin1String("endyield")) display.endYield();
+            else if (what == QLatin1String("keys")) player.takeKeys(with);
+            else if (what == QLatin1String("crash")) {
+                player.hangUp();
+                display.over(QStringLiteral("player-exited"));
+            } else if (what == QLatin1String("look")) {
+                const bool saved = player.picture().save(with);
+                say({{"look", QJsonObject{{"saved", saved}, {"overlays", QJsonArray::fromStringList(player.overlays.keys())},
+                                          {"batches", player.batches.size()}, {"bytes", player.bytesSent}, {"alives", player.alives},
+                                          {"refused", QJsonArray::fromStringList(player.refused)}, {"forward", player.forward}}}});
+            }
         }
     });
     say({{"ready", true}});
