@@ -98,11 +98,19 @@ flow('over the film the player looks as it does in the window', async ({ check, 
     await page.waitForTimeout(100);
   };
   await page.evaluate(() => { window.__fakePicture.auto = false; window.__fakeMpv.chapters = [{ title: 'Recap', time: 590 }, { title: 'Part 1', time: 680 }]; });
+  // A comparison can take longer than the player waits before it hides the controls, seeks, or takes OK
+  // and Back away from the skip button.
+  const waits = [['player', 'AUTOHIDE_MS'], ['player', 'SEEK_COMMIT_MS'], ['skipbutton', 'HOLD_OK_MS']].map(([file, name]) =>
+    Number(fs.readFileSync(path.join(__dirname, `../../ui/js/${file}.js`), 'utf8').match(new RegExp(`const ${name} = (\\d+);`))[1]));
+  await page.evaluate((held) => {
+    const real = window.setTimeout, now = Date.now();
+    window.setTimeout = (fn, ms, ...more) => real(fn, held.includes(ms) ? 1e6 : ms, ...more);
+    Date.now = () => now;
+  }, waits);
 
   await ui.play(SHOW, { videoId: 'mock:series1:1:1', videoLabel: 'S01E01', nextVideo: { id: 'mock:series1:1:2' } });
   await looks('skip', ['skip']);
   await ui.key('ArrowRight');
-  await page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms === 650 ? 1e6 : ms, ...a); });
   await ui.key('ArrowRight');
   await looks('scrub', ['bottom', 'skip']);
   await ui.key('GoBack');
