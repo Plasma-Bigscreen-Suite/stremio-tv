@@ -1001,6 +1001,37 @@ html.native-video-playing #screens { visibility: hidden; }
 .stats-value { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .stats-graph { display: block; width: 240px; height: 34px; margin: 2px 0 4px; background: rgba(255, 255, 255, .06); }
 
+/* ---- Over a film that another program shows (js/picture.js) ----
+   The page is drawn off-screen and its parts are laid over the film by that program, which also
+   fades and dims. So the bars stay drawn, hidden or not, nothing fades here, and what is not part of
+   the player is not in the picture. Hidden by opacity: `visibility` would take the focus away. */
+html.picture, html.picture body, html.picture #player-root { background: transparent; }
+html.picture #sidebar, html.picture #screens { opacity: 0; }
+html.picture .player-top,
+html.picture .player-bottom { opacity: 1 !important; transition: none; }
+html.picture-over .player-top,
+html.picture-over .player-bottom { transition: none; }
+html.picture .cast-preview.on,
+html.picture .cast-panel.open { opacity: 1 !important; transition-property: transform; }
+html.picture .cast-preview:not(.on),
+html.picture .cast-panel:not(.open) { visibility: hidden; transition: none; }
+html.picture .modal-backdrop { background: none; opacity: 1 !important; }
+html.picture .modal { opacity: 1 !important; }
+html.picture .modal-backdrop:not(:last-child),
+html.picture #app [data-picture-out] { opacity: 0 !important; }
+/* The reduced forms, each for a kind of layer that is too slow for the film in full. */
+html[data-calm~="bottom"] .player-btn .icon,
+html[data-calm~="bottom"] .seek-bar .thumb,
+html[data-calm~="skip"] .skip-button,
+html[data-calm~="preview"] .cast-preview.on,
+html[data-calm~="panel"] .cast-panel.open { transition: none; }
+html[data-calm~="menu"] .modal,
+html[data-calm~="toast"] .toast { animation-duration: 0s; }
+/* The number of the picture, in cells of whole device pixels. */
+#picture-mark { position: fixed; z-index: 200; width: var(--cell); }
+#picture-mark i { display: block; height: var(--cell); background: #000; }
+#picture-mark i.one { background: #fff; }
+
 /* ---- Skip intro / recap / credits ---- */
 /* Over the picture, bottom right, clear of the seek line. While it holds OK
    it wears the focus fill; afterwards it steps back but stays readable. */

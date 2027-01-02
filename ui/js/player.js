@@ -32,6 +32,7 @@ import { castOptions, castFromMeta, mergeCast } from './castinfo.js';
 import { loadCastExtras, loadProfile, hasProfile } from './castprovider.js';
 import { createCastPreview, createCastPanel } from './castpanel.js';
 import { createSkip } from './skipbutton.js';
+import { pictureActive } from './picture.js';
 
 const SEEK_COMMIT_MS = 650;
 // The next episode after a film that has the display to itself: how long before the end it is
@@ -233,7 +234,8 @@ export function openPlayer(ctx) {
   // (silence, or the Dolby/DTS pause signal on passthrough) leaves the app
   // now in front without sound.
   s.pauseForBackground = () => {
-    if (video.ownsDisplay) return;
+    // The page moves out of its window and back around such a film, which takes the focus twice.
+    if (video.ownsDisplay || pictureActive()) return;
     if (!video.paused && !video.ended) {
       video.pause();
       refreshPlayButton();
@@ -504,6 +506,7 @@ export function openPlayer(ctx) {
   }
 
   async function speedMenu() {
+    if (video.ownsDisplay) { toast('Playback speed cannot be changed in Dolby Vision.'); bumpAutohide(); return; }
     s.cast?.hidePreview();
     const speeds = [0.75, 1, 1.25, 1.5, 2];
     const chosen = await pickerModal('Playback speed', speeds.map((v) => ({ label: v === 1 ? 'Normal' : `${v}×`, value: v })), { selectedValue: s.speed });

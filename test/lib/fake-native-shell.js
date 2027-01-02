@@ -12,6 +12,10 @@
 // The audio output is window.__fakeMpv.audio ({ ao, format }), opened when a file loads and with
 // an audio track selected, closed by aid=no a moment later, like mpv's `current-ao`; set
 // state.aoStuck and it does not close.
+// With { picture: true } the shell also draws the page off-screen for a film another program shows:
+// window.__fakePicture.set(state) is what it says of that (docs/dv-player-ui-interface.md),
+// .reports collects what the page answers. It takes each report's pixels two frames later, or when a
+// test says so (.taken(mark), with .auto false).
 module.exports = function installFakeNativeShell(options) {
   const subs = { prop: new Set(), loaded: new Set(), end: new Set(), key: new Set() };
   const on = (set) => (cb) => { set.add(cb); return () => set.delete(cb); };
@@ -194,6 +198,15 @@ module.exports = function installFakeNativeShell(options) {
     request: (req) => emit(bridgeSubs.request, req),
     cancel: (id) => emit(bridgeSubs.cancel, id),
   });
+  const pictureSubs = { state: new Set(), taken: new Set(), resync: new Set(), ping: new Set() };
+  const fakePicture = (window.__fakePicture = {
+    state: {}, reports: [], pongs: [], auto: true,
+    set: (more) => { fakePicture.state = { ...fakePicture.state, ...more }; emit(pictureSubs.state); },
+    taken: (mark) => emit(pictureSubs.taken, mark),
+    resync: () => emit(pictureSubs.resync),
+    ping: (n) => emit(pictureSubs.ping, n),
+  });
+  const twoFrames = (done) => requestAnimationFrame(() => requestAnimationFrame(done));
   window.__quits = 0;
   // The box's updater: answers each run from `answers`, or "unavailable" when none is queued.
   const fakeUpdate = (window.__fakeUpdate = { runs: [], answers: [] });
@@ -222,6 +235,18 @@ module.exports = function installFakeNativeShell(options) {
     onRemoteKey: on(subs.key),
     mpv,
     homeAssistant,
+    picture: options?.picture ? {
+      state: () => fakePicture.state,
+      onState: on(pictureSubs.state),
+      onTaken: on(pictureSubs.taken),
+      onResync: on(pictureSubs.resync),
+      onPing: on(pictureSubs.ping),
+      report: (report) => {
+        fakePicture.reports.push(JSON.parse(JSON.stringify({ ...report, at: performance.now() })));
+        if (fakePicture.auto) twoFrames(() => fakePicture.taken(report.mark));
+      },
+      pong: (n, health) => fakePicture.pongs.push({ n, ...health }),
+    } : undefined,
     bridge: options?.bridge ? {
       ready: (ready) => { fakeBridge.ready = !!ready; },
       publish: () => {},
