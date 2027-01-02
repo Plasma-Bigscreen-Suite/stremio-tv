@@ -100,7 +100,7 @@ report has to be made up for.
 | `opacity` | 0..1, where the layer is to end up |
 | `fade` | ms, linear, from the opacity it has now. 0: at once. It counts when `opacity` differs from the last one applied; the same value again changes nothing |
 | `dirty` | rectangles to read and upload |
-| `check` | rectangles to read and compare with the shell's own copy; only differences are uploaded. A shell without a copy may ignore them |
+| `check` | rectangles to read and compare with the shell's own copy; only differences are uploaded. Differences of one or two steps of 255 are rounding, not a change. A shell without a copy may ignore them |
 | `live` | rectangles that move on their own, without more reports: read them in every picture drawn, until a report lists them no longer. `hz`: at most that often, 0: as often as the film has frames |
 | `color` | only on `scrim`: a solid overlay. It has no `dirty`, `check` or `live`, and is never read |
 
@@ -128,7 +128,7 @@ Pixels are what the off-screen picture holds: premultiplied RGBA, sRGB.
 |---|---|---|---|---|---|
 | `preview` | billed cast, at the start and on a pause | -950 | 350 | no | appears without the slide |
 | `top` | title | -900 | 200 | yes | (no motion) |
-| `bottom` | seek preview, seek line, buttons | -890 | 200 | yes | buttons and thumb change without growing |
+| `bottom` | seek preview, seek line, buttons | -890 | 200 | yes | buttons and thumb change in one step |
 | `centre` | play/pause flash and the loading ring | -800 | its own pixels | no | `live` has `hz` 15 |
 | `skip` | Skip intro / recap / credits, Next episode | -700 | 0 | no | changes its look in one step |
 | `stats` | Stats for nerds | -600 | 0 | no | (none; slicing it is the shell's) |
@@ -142,8 +142,11 @@ at 3841x2160, measured in Chromium with the test data:
 
 | Layer | Device pixels |
 |---|---|
-| `top` | 3840 x 578 |
-| `bottom` | 3840 x 862 |
+| `top` | 3840 x 579 |
+| `bottom` | 3840 x 858 |
+| the seek line, once a second | 3483 x 92, about 1.3 MB |
+| a button that gains or loses the focus | 244 x 251 |
+| `menu` with two rows, its shadow included | 2115 x 1222 |
 
 The other sizes depend on their content.
 
@@ -195,8 +198,8 @@ The dimming is never drawn into the picture. The shell needs no special case for
 
 ## 7. When nothing is reported
 
-The page is silent while `devicePixelRatio` is not `scale`, or the viewport is not `width` x `height`
-(up to one CSS pixel more). Once it is right again everything is reported as new pixels. The shell
+The page is silent while `devicePixelRatio` is not `scale`, or the viewport differs from `width` x `height`
+by more than one CSS pixel (1707 x 960 is right for 3840 x 2160). It looks again every 100 ms. Once it is right again everything is reported as new pixels. The shell
 should keep the overlays it has meanwhile.
 
 An idle page sends nothing. While a film plays the seek line changes about once a second, also hidden.
@@ -222,6 +225,7 @@ the shell judges that itself, by the number in them.
 
 ## 9. Keys
 
+- Key events to the view have to be trusted ones with the DOM names below; the page needs `keydown` only.
 - Every key goes to the page by one of two ways, never both: as a key event to the view, or through
   `shell.onRemoteKey(key, repeat)`. Both end in the same handler.
 - Names are those the draft maps to (`ArrowUp`, `Enter`, `GoBack`, `MediaPlayPause`, `Info` ...).

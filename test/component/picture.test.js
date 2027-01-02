@@ -8,7 +8,7 @@ const mockAddon = require('../lib/mock-addon.js');
 const { flow } = require('../lib/flow.js');
 const { openUi } = require('../lib/ui-session.js');
 const installFakeNativeShell = require('../lib/fake-native-shell.js');
-const { FakePlayer, film, inWindow, compare, save } = require('../lib/fake-picture.js');
+const { FakePlayer } = require('../lib/fake-picture.js');
 
 const UI_PORT = 8109;
 const SHOT_DIR = process.env.SHOT_DIR || path.join(__dirname, '..', 'shots');
@@ -75,27 +75,25 @@ flow('over the film the player looks as it does in the window', async ({ check, 
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   const ui = await start(cleanup);
   const { page } = ui;
-  const under = film(WIDTH, HEIGHT);
-  let screen = new FakePlayer(page);
+  const screen = new FakePlayer(page, WIDTH, HEIGHT);
+  cleanup(() => screen.close());
   // Animations stand still a third of the way in, on both sides.
-  const still = () => page.evaluate(() => document.getAnimations().forEach((a) => { if (a.effect.getTiming().iterations === Infinity || a.animationName === 'flash') { a.pause(); a.currentTime = 250; } else a.finish(); }));
+  const still = () => page.evaluate(() => document.getAnimations().forEach((a) => {
+    if (a.effect.getTiming().iterations === Infinity || a.animationName === 'flash') { a.pause(); a.currentTime = 250; } else a.finish();
+  }));
   const looks = async (name, kinds) => {
     await still();
-    await screen.settle();
-    const shown = [...screen.layers.values()].filter((l) => l.opacity > 0).map((l) => l.kind);
-    const over = screen.over(under, WIDTH);
+    const { kinds: shown, wrong } = await screen.settle();
     await ui.shell('set', { on: false });
     await page.waitForTimeout(150);
     await still();
-    const window_ = await inWindow(page, under, WIDTH, HEIGHT);
-    const d = compare(over, window_, WIDTH);
-    if (process.env.SHOTS) { save(path.join(SHOT_DIR, `picture-${name}-film.png`), over, WIDTH, HEIGHT); save(path.join(SHOT_DIR, `picture-${name}-window.png`), window_, WIDTH, HEIGHT); }
-    await check(`${name}: the layers are ${kinds.join(', ')}`, shown.join() === kinds.join(), shown.join());
+    const d = await screen.against(process.env.SHOTS && ['film', 'window'].map((side) => path.join(SHOT_DIR, `picture-${name}-${side}.png`)));
     console.log(`  ${name}: ${d.over} of ${WIDTH * HEIGHT} pixels differ by more than 2 of 255`);
-    // The turning ring has one corner that is drawn anew each time.
+    await check(`${name}: the layers are ${kinds.join(', ')}`, shown.join() === kinds.join(), shown.join());
+    // The turning ring has one edge that is drawn anew each time.
     await check(`${name}: it is the window's picture`, d.over < WIDTH * HEIGHT / 5000 && d.blocks.length <= (kinds.includes('centre') ? 4 : 0), JSON.stringify(d));
-    await check(`${name}: what the page did not report has not changed`, screen.wrong.length === 0, JSON.stringify(screen.wrong.slice(0, 3)));
-    screen = new FakePlayer(page);
+    await check(`${name}: what the page did not report has not changed`, wrong.length === 0, JSON.stringify(wrong));
+    await screen.forget();
     await ui.shell('set', { on: true });
     await page.waitForTimeout(100);
   };

@@ -13,6 +13,7 @@
 
 const HEAL_QUIET_MS = 300;   // after the last change, what shows is compared once
 const HEAL_EVERY_MS = 2000;  // and at most this often per layer
+const REFIT_MS = 100;        // how soon a page of the wrong ratio or size looks again
 const MARK_BITS = 16;
 const MARK_CELL = 8;         // device pixels
 const MARK_EDGE = 16;        // device pixels between the strip and the picture's edge
@@ -165,6 +166,7 @@ function start(shell) {
   let mark = 0;
   let frame = 0;
   let healTimer = null;
+  let refit = null;
   let lastSaid = '';
   let lastLive = '';
   let over = false;
@@ -340,7 +342,13 @@ function start(shell) {
   function flush() {
     cancelAnimationFrame(frame);
     frame = 0;
-    if (!fits()) { fitted = false; return; }
+    if (!fits()) {
+      // A ratio that comes back is not always an event.
+      fitted = false;
+      clearTimeout(refit);
+      refit = setTimeout(schedule, REFIT_MS);
+      return;
+    }
     if (!fitted) forget();
     fitted = true;
 
@@ -462,11 +470,7 @@ function start(shell) {
   return {
     calm: [],
     configure({ scale, width, height, calm = [] }) {
-      if (!same([scale, width, height], [size.scale, size.width, size.height])) {
-        fitted = false;
-        // A ratio that comes and goes does not always resize the page.
-        listen(matchMedia(`(resolution: ${scale}dppx)`), ['change'], schedule);
-      }
+      if (!same([scale, width, height], [size.scale, size.width, size.height])) fitted = false;
       size = { scale, width, height };
       this.calm = [...calm];
       html.dataset.calm = this.calm.includes('all') ? LAYERS.map((l) => l.kind).join(' ') : this.calm.join(' ');
@@ -486,6 +490,7 @@ function start(shell) {
       over = true;
       cancelAnimationFrame(frame);
       clearTimeout(healTimer);
+      clearTimeout(refit);
       observer.disconnect();
       listeners.abort();
       forget();
