@@ -56,7 +56,9 @@ public:
         int next = 2 * 1000;             // from the end of a film to the next one. With settle on top
                                          // it has to stay below the 3 s the display is kept
     };
-    explicit ExternalPlayer(QObject *parent = nullptr) : ExternalPlayer(Times(), parent) {}
+    // STREMIO_TV_PAUSED_MS, for a test, is another pausedTooLong.
+    static Times usualTimes();
+    explicit ExternalPlayer(QObject *parent = nullptr) : ExternalPlayer(usualTimes(), parent) {}
     explicit ExternalPlayer(Times times, QObject *parent = nullptr);
     ~ExternalPlayer() override;
 

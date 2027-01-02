@@ -4,7 +4,7 @@
 // protocols and refuse what the real ones refuse; no display changes hands. The film runs on a
 // clock: a position each kTick, as the real player reports one each second.
 // It keeps the pictures it is handed for the film, as the player would show them: overlays, and
-// picture() with all of them on black.
+// picture() with all of them over the film, or on black.
 #include <QColor>
 #include <QDBusConnection>
 #include <QDBusContext>
@@ -144,6 +144,7 @@ public:
     qint64 bytesSent = 0;                // of pixels
     struct Overlay { QRect at; QImage pixels; QColor solid; double opacity = 1; int z = 0, fadeMs = 0; };
     QMap<QString, Overlay> overlays;
+    QImage film;                         // below them; black without one
     bool forward = false;                // the client has the keys
     QStringList refused;                 // batches, by their error
     qint64 roomFor = 2 * 3840 * 2160;    // pixels
@@ -193,19 +194,31 @@ public:
         tell({{"event", "keys"}, {"mode", "player"}, {"reason", reason}});
     }
     void stopReading(bool stop) { if (client_) client_->setReads(!stop); }
-    // All that is over the film, on black.
+    // What the television shows.
     QImage picture() const {
         QImage all(screen, QImage::Format_RGBA8888_Premultiplied);
         all.fill(Qt::black);
         QPainter painter(&all);
-        QList<Overlay> ordered = overlays.values();
-        std::stable_sort(ordered.begin(), ordered.end(), [](const Overlay &a, const Overlay &b) { return a.z < b.z; });
-        for (const Overlay &overlay : std::as_const(ordered)) {
+        if (!film.isNull()) painter.drawImage(0, 0, film);
+        for (const Overlay &overlay : ordered()) {
             painter.setOpacity(overlay.opacity);
             if (overlay.solid.isValid()) painter.fillRect(overlay.at, overlay.solid);
             else painter.drawImage(overlay.at.topLeft(), overlay.pixels);
         }
         return all;
+    }
+    // Bottom to top.
+    QList<Overlay> ordered() const {
+        QList<Overlay> all = overlays.values();
+        std::stable_sort(all.begin(), all.end(), [](const Overlay &a, const Overlay &b) { return a.z < b.z; });
+        return all;
+    }
+    // The names of those that show, bottom to top.
+    QStringList showing() const {
+        QMap<int, QString> names;
+        for (auto it = overlays.cbegin(); it != overlays.cend(); ++it)
+            if (it->opacity > 0) names.insert(it->z, it.key());
+        return names.values();
     }
     void tellState(const QString &next, bool buffering = false) {
         state = next;

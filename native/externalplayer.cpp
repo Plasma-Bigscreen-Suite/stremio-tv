@@ -52,6 +52,12 @@ QString trackOption(const QVariant &value) {
 }
 } // namespace
 
+ExternalPlayer::Times ExternalPlayer::usualTimes() {
+    Times times;
+    if (const int ms = qEnvironmentVariableIntValue("STREMIO_TV_PAUSED_MS"); ms > 0) times.pausedTooLong = ms;
+    return times;
+}
+
 ExternalPlayer::ExternalPlayer(Times times, QObject *parent) : QObject(parent), times_(times), display_(times.end), probe_(times.probe) {
     for (QTimer *timer : {&settle_, &deadline_, &answer_, &pausedTooLong_, &between_}) timer->setSingleShot(true);
     connect(&settle_, &QTimer::timeout, this, &ExternalPlayer::load);

@@ -363,7 +363,8 @@ function start(shell) {
     if (lower) holes = arrange(drawable.filter((layer) => !out.includes(layer)));
     waiting = !!lower;
 
-    let bump = false;
+    // The first report has a number, also where there is nothing to show yet.
+    let bump = !mark;
     const said = [];
     const seenLive = [];
     for (const layer of LAYERS.flatMap((spec) => [...layers.values()].filter((l) => l.spec === spec))) {

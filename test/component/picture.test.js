@@ -9,6 +9,7 @@ const { flow } = require('../lib/flow.js');
 const { openUi } = require('../lib/ui-session.js');
 const installFakeNativeShell = require('../lib/fake-native-shell.js');
 const { FakePlayer } = require('../lib/fake-picture.js');
+const { holdWaits, holdAnimations } = require('../lib/hold-still.js');
 
 const UI_PORT = 8109;
 const SHOT_DIR = process.env.SHOT_DIR || path.join(__dirname, '..', 'shots');
@@ -77,10 +78,7 @@ flow('over the film the player looks as it does in the window', async ({ check, 
   const { page } = ui;
   const screen = new FakePlayer(page, WIDTH, HEIGHT);
   cleanup(() => screen.close());
-  // Animations stand still a third of the way in, on both sides.
-  const still = () => page.evaluate(() => document.getAnimations().forEach((a) => {
-    if (a.effect.getTiming().iterations === Infinity || a.animationName === 'flash') { a.pause(); a.currentTime = 250; } else a.finish();
-  }));
+  const still = () => holdAnimations(page);
   const looks = async (name, kinds) => {
     await still();
     const { kinds: shown, wrong } = await screen.settle();
@@ -98,15 +96,7 @@ flow('over the film the player looks as it does in the window', async ({ check, 
     await page.waitForTimeout(100);
   };
   await page.evaluate(() => { window.__fakePicture.auto = false; window.__fakeMpv.chapters = [{ title: 'Recap', time: 590 }, { title: 'Part 1', time: 680 }]; });
-  // A comparison can take longer than the player waits before it hides the controls, seeks, or takes OK
-  // and Back away from the skip button.
-  const waits = [['player', 'AUTOHIDE_MS'], ['player', 'SEEK_COMMIT_MS'], ['skipbutton', 'HOLD_OK_MS']].map(([file, name]) =>
-    Number(fs.readFileSync(path.join(__dirname, `../../ui/js/${file}.js`), 'utf8').match(new RegExp(`const ${name} = (\\d+);`))[1]));
-  await page.evaluate((held) => {
-    const real = window.setTimeout, now = Date.now();
-    window.setTimeout = (fn, ms, ...more) => real(fn, held.includes(ms) ? 1e6 : ms, ...more);
-    Date.now = () => now;
-  }, waits);
+  await holdWaits(page);
 
   await ui.play(SHOW, { videoId: 'mock:series1:1:1', videoLabel: 'S01E01', nextVideo: { id: 'mock:series1:1:2' } });
   await looks('skip', ['skip']);
@@ -170,6 +160,14 @@ flow('the page reports its layers and what changes in them', async ({ check, cle
   await ui.shell('set', { ...TV, scale: 0 });
   await check('a state without a ratio counts as off', (await html()) === before && (await ui.reports()).length === 0);
   await ui.shell('set', { on: false });
+
+  // ---- on before the player is there ----
+  await ui.shell('set', TV);
+  await page.waitForTimeout(100);
+  const empty = await ui.reports();
+  await check('with nothing to show the report is empty, and has a number', empty.length === 1 && empty[0].mark === 1 && empty[0].layers.length === 0, JSON.stringify(empty));
+  await ui.shell('set', { on: false });
+  await page.waitForTimeout(100);
 
   // ---- a film ----
   await ui.play(SHOW, { videoId: 'mock:series1:1:1', videoLabel: 'S01E01', nextVideo: { id: 'mock:series1:1:2' } });

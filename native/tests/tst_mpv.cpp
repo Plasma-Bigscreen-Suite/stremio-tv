@@ -130,6 +130,43 @@ private slots:
         QCOMPARE(mpv.getProperty(QStringLiteral("audio-out-params")).toMap().value(QStringLiteral("format")).toString(), format);
     }
 
+    // TEMPORARY: how often, and in what state, the sound does not come back.
+    void soundComesBack_data() {
+        QTest::addColumn<bool>("trackFirst");
+        QTest::newRow("play first") << false;
+        QTest::newRow("track first") << true;
+    }
+    void soundComesBack() {
+        QFETCH(bool, trackFirst);
+        int lost = 0;
+        for (int i = 0; i < 120; ++i) {
+            const QString log = QStringLiteral("/tmp/mpv-%1.log").arg(i);
+            const QByteArray options = qgetenv("STREMIO_TV_MPV_OPTIONS");
+            qputenv("STREMIO_TV_MPV_OPTIONS", options + ",log-file=" + log.toUtf8());
+            MpvController mpv;
+            qputenv("STREMIO_TV_MPV_OPTIONS", options);
+            QSignalSpy ended(&mpv, &MpvController::endFile);
+            mpv.setOption(QStringLiteral("audio-spdif"), QStringLiteral("ac3,eac3,dts"));
+            mpv.command({QStringLiteral("loadfile"), QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-ac3.mka")});
+            QVERIFY(support::waitFor([&] { return mpv.audioOpen(); }));
+            mpv.setOption(QStringLiteral("pause"), true);
+            QTest::qWait(30);
+            mpv.setOption(QStringLiteral("aid"), QStringLiteral("no"));
+            QVERIFY(support::waitFor([&] { return !mpv.audioOpen(); }));
+            QTest::qWait(i % 3 * 20);
+            if (!trackFirst) mpv.setOption(QStringLiteral("pause"), false);
+            mpv.setOption(QStringLiteral("aid"), QStringLiteral("1"));
+            if (trackFirst) mpv.setOption(QStringLiteral("pause"), false);
+            if (!support::waitFor([&] { return mpv.audioOpen(); }, 2000) && ++lost < 3) {
+                qWarning() << "LOST" << i << mpv.getProperties({"idle-active", "time-pos", "eof-reached", "aid", "pause", "track-list", "playback-abort", "core-idle"}) << ended;
+                QFile file(log);
+                if (file.open(QIODevice::ReadOnly)) for (const auto &line : file.readAll().split('\n').last(60)) qWarning().noquote() << line;
+            }
+            QFile::remove(log);
+        }
+        QVERIFY2(lost == 0, qPrintable(QString::number(lost)));
+    }
+
     void endReasons() {
         MpvController mpv;
         QSignalSpy loaded(&mpv, &MpvController::fileLoaded);

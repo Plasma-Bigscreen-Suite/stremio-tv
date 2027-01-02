@@ -956,6 +956,13 @@ private slots:
         QCOMPARE(rig.get("pause").toBool(), true);
     }
 
+    void pausedForTooLongIsFiveMinutes() {
+        QCOMPARE(ExternalPlayer::usualTimes().pausedTooLong, 5 * 60 * 1000);
+        qputenv("STREMIO_TV_PAUSED_MS", "800");
+        QCOMPARE(ExternalPlayer::usualTimes().pausedTooLong, 800);
+        qunsetenv("STREMIO_TV_PAUSED_MS");
+    }
+
     void pausedForTooLong() {
         auto times = quick();
         times.pausedTooLong = 700;

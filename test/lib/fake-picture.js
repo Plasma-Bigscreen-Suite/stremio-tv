@@ -179,6 +179,14 @@ const answers = {
     if (files) [over, window_].forEach((pixels, i) => save(files[i], pixels, size));
     return compare(over, window_, size);
   },
+  // Two files: what the television shows, and the window.
+  files: (size, television, window_) => {
+    const [a, b] = [television, window_].map((file) => {
+      const png = PNG.sync.read(fs.readFileSync(file));
+      return blend(new Float32Array(size.width * size.height * 3), size.width, { rect: [0, 0, size.width, size.height], stride: png.width, pixels: png.data, opacity: 1 });
+    });
+    return compare(a, b, size);
+  },
   forget: () => { Object.assign(state, { layers: new Map(), reports: [], applied: null, wrong: [] }); },
 };
 if (require.main === module) process.on('message', ([what, ...args]) => process.send(answers[what](...args) ?? null));

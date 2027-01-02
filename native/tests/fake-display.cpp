@@ -10,8 +10,11 @@
 //   yield | endyield           another application wants the desktop, and is done with it
 //   keys silent|back           it takes the keys back from the page, and why
 //   crash                      it is gone in the middle of the film
-//   look FILE                  the pictures over the film, on black, as a PNG; answered with
-//                              {"look": ...}: their names and what was counted
+//   stall                      it waits for more of the film; play and pause end that
+//   screen WIDTH HEIGHT        the display it takes with the next film
+//   film FILE                  a still of the film, for look; black without one
+//   look [FILE]                what the television shows, as a PNG; answered with {"look": ...}:
+//                              the names of the pictures over the film and what was counted
 #include "fakedisplay.h"
 #include <QCoreApplication>
 #include <QSocketNotifier>
@@ -47,6 +50,9 @@ int main(int argc, char **argv) {
             else if (what == QLatin1String("eof")) player.end(QStringLiteral("eof"));
             else if (what == QLatin1String("play")) player.tellState(QStringLiteral("playing"));
             else if (what == QLatin1String("pause")) player.tellState(QStringLiteral("paused"));
+            else if (what == QLatin1String("stall")) player.tellState(player.state, true);
+            else if (what == QLatin1String("screen")) player.screen = QSize(with.toInt(), words.value(2).toInt());
+            else if (what == QLatin1String("film")) player.film = QImage(with);
             else if (what == QLatin1String("error")) player.end(QStringLiteral("error"), {}, with);
             else if (what == QLatin1String("profile")) player.profile = with.toInt();
             else if (what == QLatin1String("yield")) display.yield();
@@ -56,8 +62,9 @@ int main(int argc, char **argv) {
                 player.hangUp();
                 display.over(QStringLiteral("player-exited"));
             } else if (what == QLatin1String("look")) {
-                const bool saved = player.picture().save(with);
+                const bool saved = !with.isEmpty() && player.picture().save(with);
                 say({{"look", QJsonObject{{"saved", saved}, {"overlays", QJsonArray::fromStringList(player.overlays.keys())},
+                                          {"showing", QJsonArray::fromStringList(player.showing())}, {"state", player.state}, {"held", player.held},
                                           {"batches", player.batches.size()}, {"bytes", player.bytesSent}, {"alives", player.alives},
                                           {"refused", QJsonArray::fromStringList(player.refused)}, {"forward", player.forward}}}});
             }
