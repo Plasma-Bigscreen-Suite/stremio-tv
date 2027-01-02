@@ -76,6 +76,21 @@ test('the Dolby Vision setting goes to a shell that has a player for it', async 
   } finally { delete globalThis.window; }
 });
 
+test('the Dolby Vision sound delay goes to a shell that has a player for it', async () => {
+  const { applyDolbyVisionDelay, DOLBY_VISION_DELAYS } = await import('../../ui/js/mpv-video.js');
+  assert.equal(DOLBY_VISION_DELAYS.length, 31);
+  assert.deepEqual([DOLBY_VISION_DELAYS[0], DOLBY_VISION_DELAYS[12], DOLBY_VISION_DELAYS.at(-1)],
+    [{ label: '0 ms', value: 0 }, { label: '120 ms', value: 120 }, { label: '300 ms', value: 300 }]);
+  const told = [];
+  globalThis.window = { shell: {} };
+  try {
+    applyDolbyVisionDelay({ dolbyVisionDelay: 50 });
+    window.shell = { setDolbyVisionDelay: (ms) => told.push(ms) };
+    applyDolbyVisionDelay({ dolbyVisionDelay: 120 });
+    assert.deepEqual(told, [120]);
+  } finally { delete globalThis.window; }
+});
+
 test('why Dolby Vision does not play is one short line, whatever the reason', async () => {
   const { dolbyVisionNotice } = await import('../../ui/js/mpv-video.js');
   assert.match(dolbyVisionNotice('external-fallback', 'subtitle-file'), /subtitle/);

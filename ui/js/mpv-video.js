@@ -45,6 +45,12 @@ export function dolbyVisionOffered() {
 export function applyDolbyVisionMode(settings) {
   window.shell.setDolbyVisionMode?.(settings.dolbyVision);
 }
+// Settings → Dolby Vision sound delay: some TVs show that player's picture later than the sound is
+// heard. Counts at once, and in that player only.
+export const DOLBY_VISION_DELAYS = Array.from({ length: 31 }, (_, i) => ({ label: `${i * 10} ms`, value: i * 10 }));
+export function applyDolbyVisionDelay(settings) {
+  window.shell.setDolbyVisionDelay?.(settings.dolbyVisionDelay);
+}
 // A Dolby Vision title plays without it (external-fallback; code: the shell's reason), or waits
 // for the display to be free again (external-waiting).
 export function dolbyVisionNotice(event, code) {

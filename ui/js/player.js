@@ -20,7 +20,7 @@ import { Storage } from './storage.js';
 import { el, toast, formatTime, pickerModal, hasOpenModal, closeAllModals } from './ui.js';
 import { getSubtitles } from './addons.js';
 import {
-  MpvVideo, nativeMpvAvailable, applyAudioOutput, applyHdrMode, applyDolbyVisionMode, pauseBurstsSupported, trackLabel, audioTrackDetails, audioOutputSummary,
+  MpvVideo, nativeMpvAvailable, applyAudioOutput, applyHdrMode, applyDolbyVisionMode, applyDolbyVisionDelay, pauseBurstsSupported, trackLabel, audioTrackDetails, audioOutputSummary,
 } from './mpv-video.js';
 import { iconSvg } from './icons.js';
 import { createStatsPanel } from './stats.js';
@@ -181,6 +181,7 @@ export function openPlayer(ctx) {
     applyAudioOutput(video.mpv, settings);
     applyHdrMode(settings);
     applyDolbyVisionMode(settings);
+    applyDolbyVisionDelay(settings);
     if (settings.passthroughPause === 'bursts') {
       pauseBurstsSupported(video.mpv).then((ok) => { video.pauseBursts = ok; });
     }

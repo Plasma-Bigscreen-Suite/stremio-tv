@@ -571,6 +571,49 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
     await check('player closed after the HDR check', !(await playerOpen()));
   }
 
+  // Settings → Dolby Vision sound delay, with the remote: Left and Right step, OK opens the list.
+  async function soundDelayChecks() {
+    const sel = '.screen:not(.hidden) [data-setting="dolby-vision-delay"]';
+    const value = async () => /^Dolby Vision sound delay(\d+) ms\./.exec(await page.locator(sel).textContent())?.[1];
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('stv.settings') || '{}').dolbyVisionDelay);
+    const focused = () => page.evaluate((q) => document.activeElement === document.querySelector(q), sel);
+    const told = () => page.evaluate(() => window.__mpvLog.filter((l) => l[0] === 'dolbyVisionDelay').map((l) => l[1]).join());
+    const hold = async (key) => {
+      await page.keyboard.down(key);
+      for (let i = 0; i < 40; i++) await page.keyboard.down(key);
+      await page.keyboard.up(key);
+      await page.waitForTimeout(100);
+    };
+    await page.evaluate(() => { window.__mpvLog.length = 0; });
+    await page.evaluate(() => document.querySelector('.screen:not(.hidden) [data-setting="dolby-vision"]').focus());
+    await press('ArrowDown', 150);
+    await check('sound delay: below Dolby Vision, 0 by default', (await focused()) && (await value()) === '0', await value());
+    await press('ArrowRight');
+    await press('ArrowRight');
+    await check('sound delay: Right adds 10 ms, and the focus stays', (await value()) === '20' && (await stored()) === 20 && await focused(), await value());
+    await press('ArrowLeft');
+    await check('sound delay: Left takes 10 ms off', (await value()) === '10' && (await stored()) === 10 && await focused(), await value());
+    await check('sound delay: the shell hears of every step', (await told()) === '10,20,10', await told());
+    await hold('ArrowRight');
+    await check('sound delay: held Right ends at 300 ms', (await value()) === '300' && (await stored()) === 300 && await focused(), await value());
+    await hold('ArrowLeft');
+    await check('sound delay: held Left ends at 0 and stays in the row', (await value()) === '0' && (await stored()) === 0 && await focused(), await value());
+    await press('ArrowLeft', 300);
+    await check('sound delay: at 0 Left goes to the menu, as from any row', await page.evaluate(() => !!document.activeElement.closest('[data-nav-stop]')));
+    await page.evaluate((q) => document.querySelector(q).focus(), sel);
+    await press('Enter', 300);
+    await press('Escape', 300);
+    await check('sound delay: Back in the list changes nothing', (await stored()) === 0 && (await value()) === '0');
+    await press('Enter', 300);
+    for (let i = 0; i < 12; i++) await press('ArrowDown', 30);
+    await press('Enter', 400);
+    await check('sound delay: OK opens the list to pick from', (await value()) === '120' && (await stored()) === 120 && await focused(), await value());
+    await check('sound delay: Up and Down leave the row', await (async () => {
+      await press('ArrowUp', 150);
+      return page.evaluate(() => document.activeElement.dataset.setting === 'dolby-vision');
+    })());
+  }
+
   // ---- Dolby Vision through the external player: the setting, and a film that has the display ----
   async function dolbyVisionChecks() {
     const sel = '.screen:not(.hidden) [data-setting="dolby-vision"]';
@@ -588,12 +631,17 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
     const row = () => page.locator(sel).textContent();
     await check('Dolby Vision: a setting with it, automatic by default', (await row()).startsWith('Dolby VisionAutomatic.'), await row());
     const now = await labels();
-    await check('Dolby Vision: one row more, after HDR video, and nothing else', now[now.indexOf('HDR video') + 1] === 'Dolby Vision'
-      && now.filter((l) => l !== 'Dolby Vision').join('|') === without.join('|'), now.join('|'));
-    await check('Dolby Vision: it looks like its neighbour', await page.evaluate((q) => {
+    const added = ['Dolby Vision', 'Dolby Vision sound delay'];
+    await check('Dolby Vision: two rows more, after HDR video, and nothing else',
+      now.slice(now.indexOf('HDR video') + 1).slice(0, 2).join('|') === added.join('|')
+      && now.filter((l) => !added.includes(l)).join('|') === without.join('|'), now.join('|'));
+    await check('Dolby Vision: they look like their neighbour', await page.evaluate((q) => {
       const item = document.querySelector(q);
-      const style = (n) => { const c = getComputedStyle(n); return [n.className, c.padding, c.fontSize, c.color, c.backgroundColor, n.offsetWidth].join(); };
-      return style(item) === style(item.previousElementSibling);
+      const style = (n) => [n, ...n.querySelectorAll('.li-title, .li-sub, svg')].map((part) => {
+        const c = getComputedStyle(part);
+        return [part.getAttribute('class'), c.padding, c.margin, c.fontSize, c.color, c.backgroundColor, part === n ? n.offsetWidth : ''].join();
+      }).join('|');
+      return [item, item.nextElementSibling].every((n) => style(n) === style(item.previousElementSibling));
     }, sel));
     await shot('n10-settings-dolby-vision');
     const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('stv.settings') || '{}').dolbyVision);
@@ -605,6 +653,7 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
     await press('ArrowDown', 150);
     await press('Enter', 400);
     await check('Dolby Vision: Off is stored and shown', (await stored()) === 'off' && (await row()).startsWith('Dolby VisionOff.'), await row());
+    await soundDelayChecks();
 
     const open = async (next) => {
       await page.evaluate(async ([url, more]) => {
@@ -620,9 +669,9 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
     const controls = () => page.evaluate(() => document.getElementById('player-root').classList.contains('show-controls'));
     const toasts = () => page.locator('#toast-root .toast').allTextContents();
     await open();
-    const told = await page.evaluate(() => window.__mpvLog.map((l) => (l[0] === 'dolbyVisionMode' ? `dv=${l[1]}` : l[1])));
-    await check('Dolby Vision: the shell hears of the setting before the file is opened', told.includes('dv=off')
-      && told.indexOf('dv=off') < told.indexOf('loadfile'), told.join(' '));
+    const told = await page.evaluate(() => window.__mpvLog.map((l) => ({ dolbyVisionMode: `dv=${l[1]}`, dolbyVisionDelay: `delay=${l[1]}` }[l[0]] ?? l[1])));
+    await check('Dolby Vision: the shell hears of the settings before the file is opened', ['dv=off', 'delay=120'].every((l) => told.includes(l)
+      && told.indexOf(l) < told.indexOf('loadfile')), told.join(' '));
 
     // The film has the whole display: the window loses the focus, which means nothing.
     await fake('emit', 'exclusive-display', true);

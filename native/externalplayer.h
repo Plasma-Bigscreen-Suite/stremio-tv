@@ -40,6 +40,9 @@ class ExternalPlayer : public QObject, private MpvStandIn {
     Q_PROPERTY(BridgeControl *control READ control WRITE setControl NOTIFY changed)
     // Settings → Dolby Vision: auto | off. Counts from the next file.
     Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY changed)
+    // Settings → Dolby Vision sound delay, in ms: for a TV that is later with the picture of the
+    // external player than the sound is. Counts at once, and for that player only.
+    Q_PROPERTY(int soundDelay READ soundDelay WRITE setSoundDelay NOTIFY changed)
     // This machine has the external player.
     Q_PROPERTY(bool offered READ offered NOTIFY offeredChanged)
 public:
@@ -63,6 +66,8 @@ public:
     void setControl(BridgeControl *control);
     QString mode() const { return mode_; }
     void setMode(const QString &mode);
+    int soundDelay() const { return soundDelay_; }
+    void setSoundDelay(int ms);
     bool offered() const { return display_.offered(); }
     // The film the page will most likely open after this one.
     Q_INVOKABLE void prepare(const QString &url);
@@ -106,6 +111,7 @@ private:
     void awaitNext();
     void takeNext();
     void load();
+    void onRefused(const QJsonObject &request, const QString &error);
     void returnToLibmpv();
 
     void onEvent(const QString &event, const QJsonObject &body);
@@ -143,6 +149,8 @@ private:
     FilmProbe probe_;
     QTimer settle_, deadline_, answer_, pausedTooLong_, between_;
     QString mode_ = QStringLiteral("auto");
+    int soundDelay_ = 0;       // ms
+    bool takesDelay_ = true;   // the player at the other end, as far as it has said
     Phase phase_ = Phase::Off;
     quint64 hook_ = 0;         // libmpv waits in it
     bool held_ = false;        // the display is not the desktop's, or about to change hands

@@ -122,6 +122,20 @@ private slots:
         QCOMPARE(next.at(0).at(0).toString(), QStringLiteral("http://a.example/2.mkv"));
     }
 
+    void dolbyVisionDelay() {
+        ShellBridge bridge;
+        QSignalSpy changed(&bridge, &ShellBridge::dolbyVisionDelayChanged);
+        QCOMPARE(bridge.dolbyVisionDelay(), 0);
+        bridge.setDolbyVisionDelay(120);
+        bridge.setDolbyVisionDelay(120);
+        QCOMPARE(bridge.dolbyVisionDelay(), 120);
+        QCOMPARE(changed.count(), 1);
+        bridge.setDolbyVisionDelay(1000);
+        QCOMPARE(bridge.dolbyVisionDelay(), 300);
+        bridge.setDolbyVisionDelay(-10);
+        QCOMPARE(bridge.dolbyVisionDelay(), 0);
+    }
+
     void proxyFetch() {
         HttpServer http;
         ShellBridge bridge;
