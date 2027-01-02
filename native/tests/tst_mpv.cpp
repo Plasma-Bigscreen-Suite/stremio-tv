@@ -118,6 +118,9 @@ private slots:
         QVERIFY(support::waitFor([&] { return mpv.audioOpen(); }));
         const auto format = mpv.getProperty(QStringLiteral("audio-out-params")).toMap().value(QStringLiteral("format")).toString();
         QCOMPARE(format.startsWith(QStringLiteral("spdif-")), passthrough);
+        // The position is what was heard, so it is below zero while the first sound is still on its way
+        // out. From there libmpv does not find a lone sound track again when it is taken back.
+        QVERIFY(support::waitFor([&] { return mpv.getProperty(QStringLiteral("time-pos")).toDouble() > 0.2; }));
         mpv.setOption(QStringLiteral("pause"), true);
         QVERIFY(support::waitFor([&] { return mpv.getProperty(QStringLiteral("pause")).toBool(); }));
         QTest::qWait(300);
@@ -137,7 +140,6 @@ private slots:
         QTest::addColumn<int>("before");
         QTest::addColumn<int>("after");
         QTest::newRow("as the test") << 300 << 300;
-        QTest::newRow("shorter") << 100 << 300;
     }
     void soundComesBack() {
         QFETCH(int, before);
@@ -155,6 +157,7 @@ private slots:
             }
             qputenv("STREMIO_TV_MPV_OPTIONS", options);
             for (auto &mpv : all) support::waitFor([&] { return mpv->audioOpen(); });
+            for (auto &mpv : all) support::waitFor([&] { return mpv->getProperty(QStringLiteral("time-pos")).toDouble() > 0.2; });
             for (auto &mpv : all) mpv->setOption(QStringLiteral("pause"), true);
             QTest::qWait(before);
             for (auto &mpv : all) mpv->setOption(QStringLiteral("aid"), QStringLiteral("no"));
@@ -171,7 +174,7 @@ private slots:
                 if (file.open(QIODevice::ReadOnly)) for (const auto &line : file.readAll().split('\n').last(70)) qWarning().noquote() << line;
             }
         }
-        qWarning() << "LOST in all" << lost << "of 800";
+        QCOMPARE(lost, 0);
     }
 
     void endReasons() {

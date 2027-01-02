@@ -270,9 +270,10 @@ flow('over a Dolby Vision film the player looks as it does in the window', async
       return same;
     }, { interval: 400 });
     const d = await pixels.ask('files', file, fileOf(name, 'window'));
-    console.log(`  ${name}: ${d.over} of ${WIDTH * HEIGHT} pixels differ by more than 2 of 255`);
-    // The turning ring has one edge that is drawn anew each time.
-    await check(`${name}: it is the window's picture`, d.over < WIDTH * HEIGHT / 5000 && d.blocks.length <= (kinds.includes('centre') ? 4 : 0),
+    console.log(`  ${name}: ${d.over} of ${WIDTH * HEIGHT} pixels differ by more than 3 of 255`);
+    // The edges of the selected button, which is scaled, and of the turning ring are drawn anew each time, and
+    // here a square is twice as large on the button as on a television.
+    await check(`${name}: it is the window's picture`, d.over < WIDTH * HEIGHT / 5000 && d.blocks.length <= (kinds.includes('centre') ? 4 : 2),
       JSON.stringify({ ...d, blocks: [d.blocks.length, d.blocks.slice(0, 20)] }));
   });
   await check('no uncaught page errors over the film', ui.errors.length === 0, ui.errors.join('; '));

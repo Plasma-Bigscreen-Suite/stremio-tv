@@ -133,10 +133,10 @@ function blend(out, width, { rect: [x, y, w, h], stride, pixels, color, opacity 
   return out;
 }
 
-// over: pixels that differ by more than 2 of 255. Chromium draws the edge of a rounded or scaled shape a
+// over: pixels that differ by more than `step` of 255. Chromium draws the edge of a rounded or scaled shape a
 // little differently from one repaint to the next, so a few are normal. blocks: squares of 8 x 8 whose mean
 // differs by more than 3, which is a part that is missing, misplaced or drawn twice.
-function compare(a, b, { width, height }) {
+function compare(a, b, { width, height }, step = 2) {
   let over = 0;
   const blocks = [];
   for (let y = 0; y < height; y += 8) {
@@ -150,7 +150,7 @@ function compare(a, b, { width, height }) {
             sum[c] += d;
             most = Math.max(most, Math.abs(d));
           }
-          if (most > 2) over++;
+          if (most > step) over++;
         }
       }
       if (sum.some((d) => Math.abs(d) > 3 * 64)) blocks.push([x, y]);
@@ -179,13 +179,14 @@ const answers = {
     if (files) [over, window_].forEach((pixels, i) => save(files[i], pixels, size));
     return compare(over, window_, size);
   },
-  // Two files: what the television shows, and the window.
+  // Two files: what the television shows, and the window. The first was rounded to whole steps after each
+  // of its layers, and up to four lie over each other.
   files: (size, television, window_) => {
     const [a, b] = [television, window_].map((file) => {
       const png = PNG.sync.read(fs.readFileSync(file));
       return blend(new Float32Array(size.width * size.height * 3), size.width, { rect: [0, 0, size.width, size.height], stride: png.width, pixels: png.data, opacity: 1 });
     });
-    return compare(a, b, size);
+    return compare(a, b, size, 3);
   },
   forget: () => { Object.assign(state, { layers: new Map(), reports: [], applied: null, wrong: [] }); },
 };
