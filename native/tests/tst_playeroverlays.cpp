@@ -123,9 +123,8 @@ private slots:
         Rig rig;
         rig.player.stopReading(true);
         const QString title(1000, u'x');
-        QSignalSpy refused(&rig.link, &DvPlayerLink::refused);
         QStringList errors;
-        connect(&rig.link, &DvPlayerLink::refused, this, [&](const QString &, const QString &error) { errors << error; });
+        connect(&rig.link, &DvPlayerLink::refused, &rig.link, [&](const QJsonObject &, const QString &error) { errors << error; });
         for (int i = 0; i < 1000; ++i) QVERIFY(rig.link.send(QStringLiteral("seek"), {{"by", 1}, {"title", title}}) > 0);
         rig.overlays.setLayers({{"bar", at({0, 0, 8, 8})}});
         rig.fill("bar", plain({8, 8}, Qt::green));
