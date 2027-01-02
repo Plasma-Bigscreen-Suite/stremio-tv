@@ -40,7 +40,7 @@ void DvPlayerLink::send(const QString &command, QJsonObject members) {
     if (!ready_) return;
     members.insert(QStringLiteral("id"), ++sequence_);
     members.insert(QStringLiteral("cmd"), command);
-    asked_.insert(sequence_, command);
+    asked_.insert(sequence_, members);
     socket_.write(QJsonDocument(members).toJson(QJsonDocument::Compact) + '\n');
 }
 
@@ -59,9 +59,9 @@ void DvPlayerLink::take(const QByteArray &line) {
     const QJsonObject body = QJsonDocument::fromJson(line).object();
     const QString event = body.value(QStringLiteral("event")).toString();
     if (event.isEmpty()) {
-        const QString command = asked_.take(body.value(QStringLiteral("id")).toInt());
-        if (!command.isEmpty() && !body.value(QStringLiteral("ok")).toBool())
-            emit refused(command, body.value(QStringLiteral("error")).toString());
+        const QJsonObject request = asked_.take(body.value(QStringLiteral("id")).toInt());
+        if (!request.isEmpty() && !body.value(QStringLiteral("ok")).toBool())
+            emit refused(request, body.value(QStringLiteral("error")).toString());
     } else if (event == QLatin1String("hello")) {
         if (body.value(QStringLiteral("protocol")).toInt() != kProtocol) {
             drop(QStringLiteral("another protocol"));

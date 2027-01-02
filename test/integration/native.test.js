@@ -801,6 +801,12 @@ flow('native shell end to end', async ({ check, cleanup }) => {
       && !!await waitFor(() => page.evaluate(() => window.shell.dolbyVisionOffered())));
     await settings();
     await check('Dolby Vision: and its setting', (await page.text(row)).startsWith('Dolby VisionAutomatic.'), await page.text(row));
+    // The delay is set with the remote.
+    const delayRow = '.screen:not(.hidden) [data-setting="dolby-vision-delay"]';
+    await page.evaluate((q) => document.querySelector(q).focus(), delayRow);
+    await key('ArrowRight', 3);
+    await key('ArrowLeft');
+    await check('Dolby Vision: and the sound delay, which Left and Right change', /^Dolby Vision sound delay20 ms\./.test(await page.text(delayRow)), await page.text(delayRow));
     await shot('17-settings-dolby-vision');
 
     const secret = 'token-s3cret';
@@ -830,6 +836,13 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     const film = requests('load')[0] || {};
     await check('Dolby Vision: with its address, its title and where it was left', film.url?.endsWith(secret) && film.title === 'Dolby title'
       && film.start === 6, JSON.stringify({ ...film, url: '' }));
+    await check('Dolby Vision: and with the sound delay', film.audio_delay_ms === 20, String(film.audio_delay_ms));
+    await page.evaluate(() => {
+      window.stremioTV.Storage.setSettings({ dolbyVisionDelay: 120 });
+      window.shell.setDolbyVisionDelay(120);
+    });
+    await check('Dolby Vision: a new sound delay counts during the film', !!await waitFor(() => requests('set').at(-1)?.audio_delay_ms === 120)
+      && (await mpvGet('exclusive-display')) === true, JSON.stringify(requests('set')));
     await check('Dolby Vision: libmpv has let go of it', !!await waitFor(() => mpvGet('idle-active')));
 
     // Everybody else goes on seeing the one player.
@@ -935,6 +948,8 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await check('Dolby Vision: not Dolby Vision after all, the episode starts in the window', !!await inTheWindow() && requests('load').length === 9
       && (await label()).startsWith('S01E02') && !!await toast('Dolby Vision is not available right now. Playing without it.'));
     await check('Dolby Vision: every film was loaded as one that has to be Dolby Vision', requests('load').every((r) => r.require_dolby_vision === true));
+    await check('Dolby Vision: and each with the sound delay', requests('load').slice(1).every((r) => r.audio_delay_ms === 120),
+      requests('load').map((r) => r.audio_delay_ms).join());
     tell('profile 5');
     await page.evaluate(async () => (await import('./js/player.js')).closePlayer());
 
@@ -991,6 +1006,9 @@ flow('native shell end to end', async ({ check, cleanup }) => {
       (await import('./js/player.js')).closePlayer();
       window.stremioTV.Storage.setSettings({ dolbyVision: 'auto' });
     });
+    await check('Dolby Vision: libmpv\'s sound is never delayed', (await mpvGet('audio-delay')) === 0, String(await mpvGet('audio-delay')));
+    const updates = appLog.filter((l) => l.includes('Updates can only be scheduled'));
+    await check('Dolby Vision: nothing is redrawn from another thread', updates.length === 0, updates[0]);
     await check('Dolby Vision: the address is in no log', !appLog.some((l) => l.includes(secret)), appLog.find((l) => l.includes(secret))?.replaceAll(secret, '***'));
     await page.evaluate(() => {
       const lib = JSON.parse(localStorage.getItem('stv.library') || '{}');

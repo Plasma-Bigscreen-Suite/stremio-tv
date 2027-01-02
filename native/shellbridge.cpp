@@ -240,6 +240,13 @@ void ShellBridge::setDolbyVisionMode(const QString &mode) {
     emit dolbyVisionModeChanged();
 }
 
+void ShellBridge::setDolbyVisionDelay(int ms) {
+    const int next = qBound(0, ms, 300);
+    if (dolbyVisionDelay_ == next) return;
+    dolbyVisionDelay_ = next;
+    emit dolbyVisionDelayChanged();
+}
+
 void ShellBridge::prepareNext(const QString &url) { emit nextAnnounced(url); }
 
 void ShellBridge::updateInhibit() {

@@ -30,6 +30,7 @@ public:
     int profile = 5;                     // Dolby Vision, as it finds the stream; 0 without
     bool setsMode = false;               // the next film has another resolution or rate
     bool setsUpAnew = false;             // and the driver wants the display to go back for that
+    bool takesDelay = true;              // false: from before it had a sound delay
     QHash<QString, QString> refusals;    // command -> error, instead of doing it
     QJsonArray tracks{
         QJsonObject{{"id", 1}, {"type", "video"}, {"codec", "hevc"}, {"selected", true}},
@@ -41,6 +42,7 @@ public:
     // ---- what happened ----
     QList<QJsonObject> requests;
     double position = 0;
+    int soundDelay = 0;                  // ms
     bool held = false;                   // it has the display, for a film or for black
     QString state = QStringLiteral("idle");
 
@@ -167,9 +169,9 @@ private:
     void take(const QJsonObject &request) {
         static const QHash<QString, QStringList> kMembers{
             {"load", {"url", "fd", "title", "start", "paused", "audio_track", "subtitle_track", "subtitle_delay", "audio_mode",
-                      "audio_device", "volume", "mute", "headers", "require_dolby_vision"}},
+                      "audio_device", "volume", "mute", "headers", "require_dolby_vision", "audio_delay_ms"}},
             {"play", {}}, {"pause", {}}, {"stop", {}}, {"seek", {"to", "by"}},
-            {"set", {"audio_track", "subtitle_track", "subtitle_delay", "volume", "mute"}},
+            {"set", {"audio_track", "subtitle_track", "subtitle_delay", "volume", "mute", "audio_delay_ms"}},
         };
         requests << request;
         emit asked(request);
@@ -180,6 +182,8 @@ private:
         for (const QString &member : request.keys())
             if (member != QLatin1String("id") && member != QLatin1String("cmd") && !kMembers.value(command).contains(member))
                 error = QStringLiteral("bad-value");
+        const QJsonValue delay = request.value("audio_delay_ms");
+        if (!delay.isUndefined() && (!takesDelay || delay.toInt(1000) < -500 || delay.toInt(1000) > 500)) error = QStringLiteral("bad-value");
         if (error.isEmpty() && command == QLatin1String("load")) error = refusedAddress(request);
         if (!error.isEmpty()) {
             tell({{"id", request.value("id")}, {"ok", false}, {"error", error}, {"message", "no"}});
@@ -192,6 +196,7 @@ private:
             dolbyOnly_ = request.value("require_dolby_vision").toBool(true);
             position = request.value("start").toDouble();
             paused_ = request.value("paused").toBool();
+            soundDelay = delay.toInt();
             choose(QStringLiteral("audio"), request.value("audio_track"));
             choose(QStringLiteral("subtitle"), request.value("subtitle_track"));
             tellState(QStringLiteral("loading"));
@@ -202,6 +207,7 @@ private:
             position = request.contains("to") ? request.value("to").toDouble() : position + request.value("by").toDouble();
             tellPosition();
         } else if (command == QLatin1String("set")) {
+            soundDelay = delay.toInt(soundDelay);
             choose(QStringLiteral("audio"), request.value("audio_track"));
             choose(QStringLiteral("subtitle"), request.value("subtitle_track"));
             tell({{"event", "tracks"}, {"tracks", tracks}});

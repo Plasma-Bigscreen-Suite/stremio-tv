@@ -97,6 +97,8 @@
         // Settings → Dolby Vision (auto | off), from the next file on; and whether this machine
         // has the player it is for.
         setDolbyVisionMode: (mode) => native.setDolbyVisionMode(String(mode)),
+        // Settings → Dolby Vision sound delay, in ms: at once, in that player only.
+        setDolbyVisionDelay: (ms) => native.setDolbyVisionDelay(Number(ms) || 0),
         dolbyVisionOffered: () => native.dolbyVisionOffered,
         // The stream that comes after the film that player has now. The answer is mpv's
         // property `external-next`: { url, dolbyVision }.

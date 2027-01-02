@@ -15,6 +15,7 @@ test('settings fall back to the defaults and merge patches', async () => {
   assert.equal(DEFAULT_SETTINGS.skipSource, 'introdb');
   assert.equal(DEFAULT_SETTINGS.hdrMode, 'auto');
   assert.equal(DEFAULT_SETTINGS.dolbyVision, 'auto');
+  assert.equal(DEFAULT_SETTINGS.dolbyVisionDelay, 0);
   Storage.setSettings({ subtitleSize: 150 });
   Storage.setSettings({ haEnabled: true });
   assert.equal(Storage.getSettings().subtitleSize, 150);

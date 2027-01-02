@@ -229,6 +229,7 @@ module.exports = function installFakeNativeShell(options) {
     // The external Dolby Vision player: there once a test sets state.dolbyVision. What it does
     // arrives like mpv's own events (window.__fakeMpv.emit and .end), its keys through .key.
     setDolbyVisionMode: (mode) => { log.push(['dolbyVisionMode', mode]); },
+    setDolbyVisionDelay: (ms) => { log.push(['dolbyVisionDelay', ms]); },
     dolbyVisionOffered: () => !!state.dolbyVision,
     // The answer is a test's: window.__fakeMpv.emit('external-next', { url, dolbyVision }).
     prepareNext: (url) => { log.push(['prepareNext', url]); },
