@@ -415,8 +415,9 @@ function createServer({ streamDelayMs = 0, metaDelayMs = 0, castDelayMs = 0, cas
     // sample-chapters.webm: 30 s with the chapters Intro (0-10 s), Part 1 and Credits (22-30 s).
     // sample-hdr10.mkv: 12 s of colour bars in HEVC, BT.2020 PQ with HDR10 metadata.
     // sample-dv5.mkv: 10 s of colour bars in Dolby Vision profile 5 (values: tst_hdrsurface.cpp).
+    // sample-dv5-intro.mkv: the same with the chapters Intro (0-60 s) and Part 1, its header saying 100 s.
     // sample-dv5-long.mkv: the same, its header saying 100 s, so that there is something to resume.
-    const videoType = { '/sample.webm': 'video/webm', '/sample-chapters.webm': 'video/webm', '/sample-hdr10.mkv': 'video/x-matroska', '/sample-dv5.mkv': 'video/x-matroska', '/sample-dv5-long.mkv': 'video/x-matroska' }[p];
+    const videoType = { '/sample.webm': 'video/webm', '/sample-chapters.webm': 'video/webm', '/sample-hdr10.mkv': 'video/x-matroska', '/sample-dv5.mkv': 'video/x-matroska', '/sample-dv5-long.mkv': 'video/x-matroska', '/sample-dv5-intro.mkv': 'video/x-matroska' }[p];
     if (videoType) {
       const file = path.join(__dirname, p.slice(1).replace('-long', ''));
       if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }

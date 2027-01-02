@@ -20,6 +20,7 @@ const { PNG } = require('playwright-core/lib/utilsBundle');
 const mockAddon = require('../lib/mock-addon.js');
 const ha = require('../lib/ha-helpers.js');
 const { flow } = require('../lib/flow.js');
+const { readMark } = require('../lib/fake-picture.js');
 const { saveCoverage } = require('../lib/browser-coverage.js');
 
 const BIN = process.env.NATIVE_BIN || path.join(__dirname, '..', '..', 'native', 'build', 'stremio-tv-native');
@@ -950,6 +951,49 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await check('Dolby Vision: and each with the sound delay', requests('load').slice(1).every((r) => r.audio_delay_ms === 120),
       requests('load').map((r) => r.audio_delay_ms).join());
     tell('profile 5');
+    await page.evaluate(async () => (await import('./js/player.js')).closePlayer());
+
+    // The page's own controls as layers over such a film: what it reports in the real web view, with the
+    // remote's keys coming from the external player. The shell's side of it is played by the test.
+    await open();
+    await check('Dolby Vision: a film for the page\'s own controls', !!await taken(10));
+    await page.evaluate(async () => {
+      const on = { state: new Set(), taken: new Set() };
+      const shell = window.__picture = {
+        reports: [], value: {},
+        state: () => shell.value, onState: (cb) => on.state.add(cb), onTaken: (cb) => on.taken.add(cb), onResync: () => {}, onPing: () => {},
+        report: (r) => { shell.reports.push(r); setTimeout(() => on.taken.forEach((cb) => cb(r.mark)), 50); },
+        set: (value) => { shell.value = value; on.state.forEach((cb) => cb()); },
+      };
+      (await import('./js/picture.js')).initPicture(shell);
+      shell.set({ on: true, scale: devicePixelRatio, width: Math.round(innerWidth * devicePixelRatio), height: Math.round(innerHeight * devicePixelRatio) });
+    });
+    const layersShown = () => page.evaluate(() => (window.__picture.reports.at(-1)?.layers || []).filter((l) => l.opacity > 0).map((l) => l.kind).join());
+    const shows = (want) => waitFor(async () => (await layersShown()) === want, { timeout: 5000 });
+    await check('Dolby Vision: the bars are layers, ready and hidden', !!await waitFor(() => page.evaluate(() => ['top', 'bottom'].every((kind) => window.__picture.reports.at(-1)?.layers
+      .some((l) => l.kind === kind && l.opacity === 0)))), await layersShown());
+    tell('key KEY_UP');
+    await check('Dolby Vision: a key from the external player shows them', !!await shows('top,bottom'), await layersShown());
+    await page.evaluate(() => [...document.querySelectorAll('.player-btn')].find((b) => b.textContent.includes('Audio')).focus());
+    tell('key KEY_OK');
+    await check('Dolby Vision: a menu is a layer over its dimming', !!await shows('top,bottom,scrim,menu'), await layersShown());
+    await page.waitForTimeout(1000);
+    const window_ = await shot('18-dolby-vision-layers');
+    const png = window_ && PNG.sync.read(fs.readFileSync(window_));
+    const said = await page.evaluate(() => window.__picture.reports.at(-1));
+    await check('Dolby Vision: the picture carries the number of its report', png && readMark(png, said.markAt) === said.mark,
+      `${png && readMark(png, said.markAt)} ${said.mark} at ${JSON.stringify(said.markAt)} of ${png?.width}x${png?.height}`);
+    const [mx, my, mw, mh] = said.layers.find((l) => l.kind === 'menu').rect;
+    const colour = (x, y) => png && [...png.data.subarray((y * png.width + x) * 4, (y * png.width + x) * 4 + 3)];
+    // The window is opaque: black where the page draws nothing, and 2,3,6 where the dimming would be.
+    const inMenu = colour(mx + (mw >> 1), my + (mh >> 1)), beside = colour(20, png?.height >> 1);
+    await check('Dolby Vision: the menu is in its box, and the dimming is not drawn', png && inMenu.some((c) => c > 15) && String(beside) === '0,0,0', `${inMenu} ${beside}`);
+    tell('key KEY_BACK');
+    await check('Dolby Vision: Back closes the menu', !!await shows('top,bottom'), await layersShown());
+    tell('key KEY_BACK');
+    await check('Dolby Vision: and then hides the bars', !!await shows(''), await layersShown());
+    await page.evaluate(() => window.__picture.set({ on: false }));
+    await check('Dolby Vision: without them the page is as before', await page.evaluate(() => !document.documentElement.classList.contains('picture') && !document.getElementById('picture-mark')));
     await page.evaluate(async () => (await import('./js/player.js')).closePlayer());
 
     // Off, and other titles: nobody is asked.

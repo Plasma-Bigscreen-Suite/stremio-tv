@@ -3,20 +3,111 @@
 // (org.bigscreen.ExclusiveDisplay) and the external player behind its socket. Both speak the real
 // protocols and refuse what the real ones refuse; no display changes hands. The film runs on a
 // clock: a position each kTick, as the real player reports one each second.
+// It keeps the pictures it is handed for the film, as the player would show them: overlays, and
+// picture() with all of them over the film, or on black.
+#include <QColor>
 #include <QDBusConnection>
 #include <QDBusContext>
 #include <QDBusMessage>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
-#include <QLocalSocket>
+#include <QMap>
+#include <QPainter>
 #include <QPointer>
+#include <QRect>
+#include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QTimer>
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <functional>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
+
+// A connection as the player has it: lines, and the files that came with them.
+class FakeClient : public QObject {
+public:
+    FakeClient(int fd, QObject *parent) : QObject(parent), fd_(fd), readable_(fd, QSocketNotifier::Read), writable_(fd, QSocketNotifier::Write) {
+        writable_.setEnabled(false);
+        connect(&readable_, &QSocketNotifier::activated, this, [this] { read(); });
+        connect(&writable_, &QSocketNotifier::activated, this, [this] { write({}); });
+    }
+    ~FakeClient() override { close(); }
+    std::function<void(const QByteArray &line)> line;
+    std::function<void()> over;
+    QList<int> files;
+
+    void write(const QByteArray &bytes) {
+        if (fd_ < 0) return;
+        unsent_ += bytes;
+        const ssize_t n = ::send(fd_, unsent_.constData(), size_t(unsent_.size()), MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (n > 0) unsent_.remove(0, n);
+        writable_.setEnabled(!unsent_.isEmpty() && (n >= 0 || errno == EAGAIN));
+    }
+    void close() {
+        readable_.setEnabled(false);
+        writable_.setEnabled(false);
+        for (const int file : std::as_const(files)) ::close(file);
+        files.clear();
+        if (fd_ >= 0) ::close(std::exchange(fd_, -1));
+    }
+    void setReads(bool on) { readable_.setEnabled(on); }
+
+private:
+    void read() {
+        char bytes[4096];
+        alignas(cmsghdr) char control[CMSG_SPACE(8 * sizeof(int))];
+        iovec part{bytes, sizeof bytes};
+        msghdr message{};
+        message.msg_iov = &part;
+        message.msg_iovlen = 1;
+        message.msg_control = control;
+        message.msg_controllen = sizeof control;
+        const ssize_t n = ::recvmsg(fd_, &message, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+        if (n < 0 && errno == EAGAIN) return;
+        if (n <= 0) {
+            close();
+            if (over) over();
+            return;
+        }
+        for (cmsghdr *h = CMSG_FIRSTHDR(&message); h; h = CMSG_NXTHDR(&message, h)) {
+            for (size_t i = 0; i < (h->cmsg_len - CMSG_LEN(0)) / sizeof(int); ++i) {
+                int file;
+                memcpy(&file, CMSG_DATA(h) + i * sizeof file, sizeof file);
+                files << file;
+            }
+        }
+        buffer_.append(bytes, n);
+        const QPointer<FakeClient> self(this);
+        for (qsizetype i; self && fd_ >= 0 && (i = buffer_.indexOf('\n')) >= 0;) {
+            const QByteArray next = buffer_.left(i);
+            buffer_.remove(0, i + 1);
+            line(next);
+        }
+    }
+    int fd_;
+    QSocketNotifier readable_, writable_;
+    QByteArray buffer_, unsent_;
+};
+
+class FakeListener : public QLocalServer {
+public:
+    std::function<void(int fd)> arrived;
+
+protected:
+    void incomingConnection(quintptr fd) override { arrived(int(fd)); }
+};
 
 class FakeDvPlayer : public QObject {
     Q_OBJECT
@@ -39,15 +130,33 @@ public:
         QJsonObject{{"id", 1}, {"type", "subtitle"}, {"language", "eng"}, {"codec", "subrip"}, {"selected", false}},
     };
 
+    bool takesPictures = true;           // one from before it had overlays and forwarded keys: false
+    bool takenSaid = true;               // it says when a batch is in the picture
+    QSize screen{3840, 2160};
+    double refresh = 23.976;
+    int silenceMs = 1500;                // without `alive`
+    double flipsShort = 0;               // of all frames, the part that comes too late
+
     // ---- what happened ----
-    QList<QJsonObject> requests;
+    QList<QJsonObject> requests;         // all but those of the next two
+    int alives = 0;
+    QList<QJsonObject> batches;          // that were done
+    qint64 bytesSent = 0;                // of pixels
+    struct Overlay { QRect at; QImage pixels; QColor solid; double opacity = 1; int z = 0, fadeMs = 0; };
+    QMap<QString, Overlay> overlays;
+    QImage film;                         // below them; black without one
+    bool forward = false;                // the client has the keys
+    QStringList refused;                 // batches, by their error
+    qint64 roomFor = 2 * 3840 * 2160;    // pixels
     double position = 0;
     int soundDelay = 0;                  // ms
     bool held = false;                   // it has the display, for a film or for black
     QString state = QStringLiteral("idle");
 
     FakeDvPlayer() {
-        connect(&server_, &QLocalServer::newConnection, this, &FakeDvPlayer::greet);
+        server_.arrived = [this](int fd) { greet(fd); };
+        silence_.setSingleShot(true);
+        connect(&silence_, &QTimer::timeout, this, [this] { takeKeys(QStringLiteral("silent")); });
         clock_.setInterval(kTick);
         connect(&clock_, &QTimer::timeout, this, [this] {
             if (state != QLatin1String("playing")) return;
@@ -76,12 +185,46 @@ public:
     void write(const QByteArray &bytes) {
         if (!client_) return;
         client_->write(bytes);
-        client_->flush();
+    }
+    // It has the keys again, and the pictures are gone.
+    void takeKeys(const QString &reason) {
+        silence_.stop();
+        if (!std::exchange(forward, false)) return;
+        overlays.clear();
+        tell({{"event", "keys"}, {"mode", "player"}, {"reason", reason}});
+    }
+    void stopReading(bool stop) { if (client_) client_->setReads(!stop); }
+    // What the television shows.
+    QImage picture() const {
+        QImage all(screen, QImage::Format_RGBA8888_Premultiplied);
+        all.fill(Qt::black);
+        QPainter painter(&all);
+        if (!film.isNull()) painter.drawImage(0, 0, film);
+        for (const Overlay &overlay : ordered()) {
+            painter.setOpacity(overlay.opacity);
+            if (overlay.solid.isValid()) painter.fillRect(overlay.at, overlay.solid);
+            else painter.drawImage(overlay.at.topLeft(), overlay.pixels);
+        }
+        return all;
+    }
+    // Bottom to top.
+    QList<Overlay> ordered() const {
+        QList<Overlay> all = overlays.values();
+        std::stable_sort(all.begin(), all.end(), [](const Overlay &a, const Overlay &b) { return a.z < b.z; });
+        return all;
+    }
+    // The names of those that show, bottom to top.
+    QStringList showing() const {
+        QMap<int, QString> names;
+        for (auto it = overlays.cbegin(); it != overlays.cend(); ++it)
+            if (it->opacity > 0) names.insert(it->z, it.key());
+        return names.values();
     }
     void tellState(const QString &next, bool buffering = false) {
         state = next;
-        tell({{"event", "state"}, {"state", next}, {"display", held},
-              {"buffering", buffering}, {"position", position}});
+        QJsonObject event{{"event", "state"}, {"state", next}, {"display", held}, {"buffering", buffering}, {"position", position}};
+        if (takesPictures) event.insert("keys", forward ? "forward" : "player");
+        tell(event);
     }
     void tellPosition() { tell({{"event", "position"}, {"position", position}}); }
     void key(const QString &name, bool handled = false, const QString &action = QStringLiteral("down")) {
@@ -107,6 +250,7 @@ public:
         emit filmOver();
     }
     void giveBack(const QString &next = QStringLiteral("idle")) {
+        overlays.clear();
         if (std::exchange(held, false)) tell({{"event", "display-released"}, {"restored", true}, {"how", "console"}});
         tellState(next);
     }
@@ -120,14 +264,14 @@ public:
         clock_.stop();
         held = false;
         state = QStringLiteral("idle");
-        if (client_) client_->disconnectFromServer();
+        leave();
     }
     void start() {
         tell({{"event", "video"}, {"codec", "hevc"}, {"container", "mkv"}, {"width", 3840}, {"height", 2160}, {"dolby_vision_profile", profile},
               {"dolby_vision", profile > 0}});
         if (profile == 0 && dolbyOnly_) return end(QStringLiteral("error"), {}, QStringLiteral("not-dolby-vision"));
         if (held && setsUpAnew) giveBack(QStringLiteral("loading"));
-        tell({{"event", "display-acquired"}, {"width", 3840}, {"height", 2160}, {"refresh", setsMode ? 25.0 : 23.976},
+        tell({{"event", "display-acquired"}, {"width", screen.width()}, {"height", screen.height()}, {"refresh", setsMode ? 25.0 : refresh},
               {"kept", held}, {"mode_set", !held || setsMode}});
         held = true;
         tell({{"event", "tracks"}, {"tracks", tracks}});
@@ -139,26 +283,17 @@ public:
     }
 
 private:
-    void greet() {
-        QLocalSocket *next = server_.nextPendingConnection();
-        connect(next, &QLocalSocket::disconnected, next, &QObject::deleteLater);
+    void greet(int fd) {
+        if (client_) client_->deleteLater();
+        client_ = new FakeClient(fd, this);
         // A client that hangs up ends its film.
-        connect(next, &QLocalSocket::disconnected, this, [this, next] {
-            if (client_ && client_ != next) return;
+        client_->over = [this] {
+            leave();
             clock_.stop();
             state = QStringLiteral("idle");
             held = false;
-        });
-        client_ = next;
-        buffer_.clear();
-        connect(next, &QLocalSocket::readyRead, this, [this, next] {
-            buffer_ += next->readAll();
-            for (qsizetype i; (i = buffer_.indexOf('\n')) >= 0;) {
-                const auto request = QJsonDocument::fromJson(buffer_.left(i)).object();
-                buffer_.remove(0, i + 1);
-                take(request);
-            }
-        });
+        };
+        client_->line = [this](const QByteArray &line) { take(QJsonDocument::fromJson(line).object()); };
         if (busy) {
             tell({{"event", "refused"}, {"error", "busy"}, {"message", "another client is connected"}});
             return;
@@ -166,17 +301,49 @@ private:
         tell({{"event", "hello"}, {"player", "dvplayer"}, {"protocol", protocol}});
         tellState(QStringLiteral("idle"));
     }
+    void leave() {
+        silence_.stop();
+        forward = false;
+        overlays.clear();
+        if (!client_) return;
+        client_->close();
+        client_->deleteLater();
+        client_.clear();
+    }
     void take(const QJsonObject &request) {
         static const QHash<QString, QStringList> kMembers{
             {"load", {"url", "fd", "title", "start", "paused", "audio_track", "subtitle_track", "subtitle_delay", "audio_mode",
                       "audio_device", "volume", "mute", "headers", "require_dolby_vision", "audio_delay_ms"}},
             {"play", {}}, {"pause", {}}, {"stop", {}}, {"seek", {"to", "by"}},
-            {"set", {"audio_track", "subtitle_track", "subtitle_delay", "volume", "mute", "audio_delay_ms"}},
+            {"set", {"audio_track", "subtitle_track", "subtitle_delay", "volume", "mute", "audio_delay_ms",
+                     "subtitle_scale", "subtitle_margin_x", "subtitle_margin_y", "subtitle_align_x"}},
+            {"get-state", {}},
         };
-        requests << request;
-        emit asked(request);
         const QString command = request.value("cmd").toString();
+        if (takesPictures && command == QLatin1String("alive")) {
+            ++alives;
+            if (forward) silence_.start(silenceMs);
+            tell({{"id", request.value("id")}, {"ok", true}});
+            return;
+        }
+        if (takesPictures && command == QLatin1String("overlay-batch")) return takeBatch(request);
+        if (takesPictures && command == QLatin1String("overlay-clear")) {
+            overlays.clear();
+            tell({{"id", request.value("id")}, {"ok", true}});
+            return;
+        }
+        if (command != QLatin1String("get-state")) {
+            requests << request;
+            emit asked(request);
+        }
         QString error = refusals.value(command);
+        if (takesPictures && command == QLatin1String("set") && request.contains("keys")) return setKeys(request, error);
+        if (command == QLatin1String("get-state")) {
+            QJsonObject answer{{"id", request.value("id")}, {"ok", true}, {"state", state}, {"position", position}};
+            if (held) answer.insert("flips", flips());
+            tell(answer);
+            return;
+        }
         if (!kMembers.contains(command)) error = QStringLiteral("bad-request");
         else if (command != QLatin1String("load") && state == QLatin1String("idle")) error = QStringLiteral("no-film");
         for (const QString &member : request.keys())
@@ -215,6 +382,117 @@ private:
             end(QStringLiteral("stop"), QStringLiteral("client"));
         }
     }
+    // As long as it has shown pictures of a film that runs.
+    int flips() {
+        if (state == QLatin1String("playing")) flips_ += flipClock_.isValid() ? flipClock_.elapsed() / 1000.0 * refresh * (1 - flipsShort) : 0;
+        flipClock_.start();
+        return int(flips_);
+    }
+    void setKeys(const QJsonObject &request, QString error) {
+        const QString keys = request.value("keys").toString();
+        if (error.isEmpty() && keys != QLatin1String("forward") && keys != QLatin1String("player")) error = QStringLiteral("bad-value");
+        if (!error.isEmpty()) {
+            tell({{"id", request.value("id")}, {"ok", false}, {"error", error}, {"message", "no"}});
+            return;
+        }
+        forward = keys == QLatin1String("forward");
+        if (forward) silence_.start(silenceMs);
+        else silence_.stop();
+        tell({{"id", request.value("id")}, {"ok", true}});
+    }
+
+    // All of it, or nothing and why.
+    void takeBatch(const QJsonObject &request) {
+        const QJsonArray ops = request.value("ops").toArray();
+        QMap<QString, Overlay> next = overlays;
+        QString error = refusals.value(QStringLiteral("overlay-batch"));
+        QList<int> files;
+        for (const QJsonValue &op : ops)
+            if (op.toObject().value("fd").toBool() && client_ && !client_->files.isEmpty()) files << client_->files.takeFirst();
+        QList<int> left = files;
+        qint64 bytes = 0;
+        if (error.isEmpty() && (ops.isEmpty() || ops.size() > 8)) error = QStringLiteral("bad-value");
+        if (error.isEmpty() && !held) error = QStringLiteral("no-film");
+        for (int i = 0; error.isEmpty() && i < ops.size(); ++i) {
+            error = takeOp(ops.at(i).toObject(), next, left, bytes);
+            // Counted after each of them: what leaves later in the batch makes no room yet.
+            qint64 pixels = 0;
+            for (const Overlay &overlay : std::as_const(next)) pixels += qint64(overlay.pixels.width()) * overlay.pixels.height();
+            if (error.isEmpty() && (next.size() > 16 || pixels > roomFor)) error = QStringLiteral("too-many");
+        }
+        for (const int file : std::as_const(files)) ::close(file);
+        if (!error.isEmpty()) {
+            refused << error;
+            tell({{"id", request.value("id")}, {"ok", false}, {"error", error}, {"message", "ops[0]: no"}});
+            return;
+        }
+        overlays = next;
+        bytesSent += bytes;
+        batches << request;
+        tell({{"id", request.value("id")}, {"ok", true}});
+        // With the next picture of the film.
+        if (takenSaid) QTimer::singleShot(5, this, [this, request] { tell({{"event", "overlay-taken"}, {"id", request.value("id")}}); });
+    }
+    QString takeOp(const QJsonObject &op, QMap<QString, Overlay> &all, QList<int> &files, qint64 &bytes) const {
+        static const QHash<QString, QStringList> kMembers{
+            {"overlay-set", {"width", "height", "stride", "x", "y", "z", "nits", "opacity", "fade_ms", "fd", "solid"}},
+            {"overlay-update", {"x", "y", "opacity", "fade_ms", "fd", "rect", "stride"}},
+            {"overlay-clear", {}},
+        };
+        const QString command = op.value("cmd").toString(), name = op.value("overlay").toString();
+        if (!kMembers.contains(command) || name.isEmpty()) return QStringLiteral("bad-value");
+        for (const QString &member : op.keys())
+            if (member != QLatin1String("cmd") && member != QLatin1String("overlay") && !kMembers.value(command).contains(member))
+                return QStringLiteral("bad-value");
+        const int file = op.value("fd").toBool() ? (files.isEmpty() ? -1 : files.takeFirst()) : -1;
+        if (op.value("fd").toBool() && file < 0) return QStringLiteral("bad-file");
+        if (command == QLatin1String("overlay-clear")) {
+            all.remove(name);
+            return {};
+        }
+        const bool set = command == QLatin1String("overlay-set");
+        if (!set && !all.contains(name)) return QStringLiteral("no-overlay");
+        Overlay overlay = set ? Overlay() : all.value(name);
+        QRect part;
+        if (set) {
+            overlay.at.setSize({op.value("width").toInt(), op.value("height").toInt()});
+            overlay.z = op.value("z").toInt();
+            overlay.solid = op.contains("solid") ? QColor(op.value("solid").toString()) : QColor();
+            if (overlay.at.width() < 1 || overlay.at.width() > 4096 || overlay.at.height() < 1 || overlay.at.height() > 2304
+                || overlay.z < -1000 || overlay.z > -1 || overlay.solid.isValid() == (file >= 0)) return QStringLiteral("bad-value");
+            if (file >= 0) overlay.pixels = QImage(overlay.at.size(), QImage::Format_RGBA8888_Premultiplied);
+            part = overlay.pixels.rect();
+        } else if (op.contains("rect")) {
+            const QJsonArray r = op.value("rect").toArray();
+            part = QRect(r.at(0).toInt(), r.at(1).toInt(), r.at(2).toInt(), r.at(3).toInt());
+            if (r.size() != 4 || part.isEmpty() || !overlay.pixels.rect().contains(part) || file < 0) return QStringLiteral("bad-value");
+        } else {
+            part = overlay.pixels.rect();
+        }
+        if (file >= 0 && !fill(overlay.pixels, part, file, bytes)) return QStringLiteral("bad-file");
+        if (op.contains("x")) overlay.at.moveLeft(op.value("x").toInt());
+        if (op.contains("y")) overlay.at.moveTop(op.value("y").toInt());
+        overlay.opacity = op.value("opacity").toDouble(overlay.opacity);
+        overlay.fadeMs = op.value("fade_ms").toInt();
+        if (overlay.opacity < 0 || overlay.opacity > 1 || overlay.fadeMs < 0 || overlay.fadeMs > 2000 || (op.contains("fade_ms") && !op.contains("opacity")))
+            return QStringLiteral("bad-value");
+        all.insert(name, overlay);
+        return {};
+    }
+    static bool fill(QImage &pixels, const QRect &part, int file, qint64 &bytes) {
+        constexpr int kSeals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE;
+        struct stat about{};
+        const qint64 row = qint64(part.width()) * 4, size = row * part.height();
+        if ((::fcntl(file, F_GET_SEALS) & kSeals) != kSeals || ::fstat(file, &about) != 0 || about.st_size < size) return false;
+        void *from = ::mmap(nullptr, size_t(size), PROT_READ, MAP_SHARED, file, 0);
+        if (from == MAP_FAILED) return false;
+        for (int y = 0; y < part.height(); ++y)
+            memcpy(pixels.scanLine(part.y() + y) + part.x() * 4, static_cast<const uchar *>(from) + y * row, size_t(row));
+        ::munmap(from, size_t(size));
+        bytes += size;
+        return true;
+    }
+
     // Addresses, and files in the player's own folder. (A descriptor is never sent with a line here.)
     static QString refusedAddress(const QJsonObject &load) {
         const QString url = load.value("url").toString();
@@ -233,10 +511,11 @@ private:
         }
     }
 
-    QLocalServer server_;
-    QPointer<QLocalSocket> client_;
-    QByteArray buffer_;
-    QTimer clock_;
+    FakeListener server_;
+    QPointer<FakeClient> client_;
+    QTimer clock_, silence_;
+    QElapsedTimer flipClock_;
+    double flips_ = 0;
     bool paused_ = false;
     bool dolbyOnly_ = true;
 

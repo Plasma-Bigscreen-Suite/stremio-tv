@@ -1,10 +1,12 @@
 // MpvController with a real libmpv that outputs nothing (vo=null, ao=null), and MpvItem
-// following its controller. The samples are test/lib/sample.webm and sample-ac3.mka (a tone in
-// Dolby Digital, for passthrough).
+// following its controller. The samples are test/lib/sample.webm and sample-ac3.mkv (its picture
+// with a tone in Dolby Digital, for passthrough).
 #include "mpvcontroller.h"
 #include "mpvitem.h"
 #include "support.h"
 #include <QFile>
+#include <memory>
+#include <vector>
 #include <QGuiApplication>
 #include <QSignalSpy>
 #include <clocale>
@@ -97,13 +99,15 @@ private slots:
 
     // What the page does for release_audio, on the real thing: a paused player keeps its output
     // open, letting go of the audio track closes it, decoded or passed through, and taking the
-    // track back opens it again.
+    // track back opens it again. The sample has a picture, as films do: libmpv can lose a lone sound track
+    // here. Once it has read the file to the end, a track asks for data before the demuxer has gone back
+    // for it, and nobody asks again.
     void audioOutputClosesWhilePaused_data() {
         QTest::addColumn<QString>("file");
         QTest::addColumn<QString>("spdif");
         QTest::addColumn<bool>("passthrough");
         QTest::newRow("decoded") << kSample << QString() << false;
-        QTest::newRow("passthrough") << QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-ac3.mka") << QStringLiteral("ac3,eac3,dts") << true;
+        QTest::newRow("passthrough") << QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-ac3.mkv") << QStringLiteral("ac3,eac3,dts") << true;
     }
     void audioOutputClosesWhilePaused() {
         QFETCH(QString, file);
@@ -128,6 +132,47 @@ private slots:
         mpv.setOption(QStringLiteral("aid"), QStringLiteral("1"));
         QVERIFY(support::waitFor([&] { return mpv.audioOpen(); }));
         QCOMPARE(mpv.getProperty(QStringLiteral("audio-out-params")).toMap().value(QStringLiteral("format")).toString(), format);
+    }
+
+    // TEMPORARY: how often, and in what state, the sound does not come back.
+    void soundComesBack_data() {
+        QTest::addColumn<int>("before");
+        QTest::addColumn<int>("after");
+        QTest::newRow("as the test") << 300 << 300;
+    }
+    void soundComesBack() {
+        QFETCH(int, before);
+        QFETCH(int, after);
+        int lost = 0;
+        const QByteArray options = qgetenv("STREMIO_TV_MPV_OPTIONS");
+        for (int round = 0; round < 40; ++round) {
+            std::vector<std::unique_ptr<MpvController>> all;
+            for (int i = 0; i < 20; ++i) {
+                QFile::remove(QStringLiteral("/tmp/mpv-%1.log").arg(i));
+                qputenv("STREMIO_TV_MPV_OPTIONS", options + ",log-file=/tmp/mpv-" + QByteArray::number(i) + ".log");
+                all.push_back(std::make_unique<MpvController>());
+                all.back()->setOption(QStringLiteral("audio-spdif"), QStringLiteral("ac3,eac3,dts"));
+                all.back()->command({QStringLiteral("loadfile"), QStringLiteral(TEST_SOURCE_DIR "/test/lib/sample-ac3.mkv")});
+            }
+            qputenv("STREMIO_TV_MPV_OPTIONS", options);
+            for (auto &mpv : all) support::waitFor([&] { return mpv->audioOpen(); });
+            for (auto &mpv : all) mpv->setOption(QStringLiteral("pause"), true);
+            QTest::qWait(before);
+            for (auto &mpv : all) mpv->setOption(QStringLiteral("aid"), QStringLiteral("no"));
+            QTest::qWait(after);
+            for (auto &mpv : all) {
+                mpv->setOption(QStringLiteral("pause"), false);
+                mpv->setOption(QStringLiteral("aid"), QStringLiteral("1"));
+            }
+            QTest::qWait(700);
+            for (size_t i = 0; i < all.size(); ++i) {
+                if (all[i]->audioOpen() || ++lost > 2) continue;
+                qWarning() << "LOST" << round << i << all[i]->getProperties({"idle-active", "time-pos", "eof-reached", "aid", "pause", "playback-abort", "core-idle", "demuxer-cache-state"});
+                QFile file(QStringLiteral("/tmp/mpv-%1.log").arg(i));
+                if (file.open(QIODevice::ReadOnly)) for (const auto &line : file.readAll().split('\n').last(70)) qWarning().noquote() << line;
+            }
+        }
+        QCOMPARE(lost, 0);
     }
 
     void endReasons() {
@@ -197,6 +242,17 @@ private slots:
         QVERIFY(!QFile::exists(shot));
         QVERIFY(mpv.getProperty(QStringLiteral("input-ipc-server")).toString().isEmpty());
         QVERIFY(mpv.getProperty(QStringLiteral("idle-active")).toBool());
+    }
+
+    // On the main thread, which may be the one that draws.
+    void neverWaitsForTheVideoOutput() {
+        MpvController mpv;
+        QTest::ignoreMessage(QtWarningMsg, "Refusing to wait for the video output for mpv property vo-passes");
+        QVERIFY(!mpv.ownProperty(QStringLiteral("vo-passes")).isValid());
+        QTest::ignoreMessage(QtWarningMsg, "Refusing to wait for the video output for mpv property vo-passes/fresh");
+        QVERIFY(!mpv.getProperty(QStringLiteral("vo-passes/fresh")).isValid());
+        QTest::ignoreMessage(QtWarningMsg, "Refusing to wait for the video output for mpv property display-names");
+        QCOMPARE(mpv.getProperties({QStringLiteral("display-names"), QStringLiteral("pause")}).keys(), QStringList{QStringLiteral("pause")});
     }
 
     void invalidOptionIsIgnored() {
