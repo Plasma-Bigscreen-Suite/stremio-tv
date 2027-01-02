@@ -39,7 +39,8 @@ public:
     void setLayers(const QMap<QString, Layer> &layers);
     // The pixels of a part of a layer (premultiplied RGBA), as they are now. What is the same as
     // before is not sent again. A layer begins transparent, and so does one that changes its size.
-    void setPixels(const QString &name, const QRect &part, const uchar *pixels, qsizetype stride);
+    // loosely: nor is what differs by no more than rounding.
+    void setPixels(const QString &name, const QRect &part, const uchar *pixels, qsizetype stride, bool loosely = false);
     bool has(const QString &name) const { return layers_.contains(name); }
     // What was said since the last time goes out together.
     void commit() { send(); }

@@ -13,7 +13,7 @@ file says how the shell keeps it and what it assumes where the contract leaves r
   (600 ms, then every 40 ms): the remote's own keyboard sends none. Back arrives as `BrowserBack`, the
   name the web engine has for that key in the window as well, and not as `GoBack`.
 - **A report is one batch** if it changes eight layers or fewer. With more, what is seen goes first.
-- **Pixels are compared always**, those in `dirty` too. A repeated or too large `dirty` costs a read
+- **Pixels are compared always**, those in `dirty` too (in `check` up to two steps of 255 count as the same). A repeated or too large `dirty` costs a read
   and no upload.
 - **A larger picture that is not seen yet** is uploaded in slices and faded in once it is complete.
 - **Slices of something in sight** (Stats) only for a kind in `calm`.

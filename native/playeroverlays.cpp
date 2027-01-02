@@ -12,6 +12,7 @@ constexpr int kOps = 8;            // in one batch
 constexpr int kParts = 3;          // of one layer, each a change of its own
 constexpr int kScattered = 16;     // changes that are not worth telling apart
 constexpr int kNits = 440;         // white
+constexpr int kRounding = 2;       // steps of a colour that are no change
 constexpr int kBusyMs = 20;        // until the player may have room again
 constexpr int kRefusedMs = 1000;
 constexpr int kOverdueMs = 1000;
@@ -42,22 +43,29 @@ QList<QRect> cover(const QRegion &region, int most) {
     return parts;
 }
 
-// Where two pictures of the same size differ.
-QRect difference(const QImage &have, const QRect &part, const uchar *pixels, qsizetype stride) {
+bool near(quint32 a, quint32 b) {
+    for (int shift = 0; shift < 32; shift += 8)
+        if (qAbs(int(a >> shift & 0xff) - int(b >> shift & 0xff)) > kRounding) return false;
+    return true;
+}
+
+// Where two pictures of the same size differ. loosely: by more than rounding.
+QRect difference(const QImage &have, const QRect &part, const uchar *pixels, qsizetype stride, bool loosely) {
+    const auto same = [loosely](quint32 a, quint32 b) { return a == b || (loosely && near(a, b)); };
     const qsizetype row = qsizetype(part.width()) * 4;
     int top = -1, bottom = -1, left = part.width(), right = -1;
     for (int y = 0; y < part.height(); ++y) {
         const auto *a = reinterpret_cast<const quint32 *>(have.constScanLine(part.y() + y)) + part.x();
         const auto *b = reinterpret_cast<const quint32 *>(pixels + y * stride);
         if (std::memcmp(a, b, size_t(row)) == 0) continue;
+        int first = 0, last = part.width() - 1;
+        while (first <= last && same(a[first], b[first])) ++first;
+        if (first > last) continue;
+        while (same(a[last], b[last])) --last;
         if (top < 0) top = y;
         bottom = y;
-        int x = 0;
-        while (x < left && a[x] == b[x]) ++x;
-        left = qMin(left, x);
-        x = part.width() - 1;
-        while (x > right && a[x] == b[x]) --x;
-        right = qMax(right, x);
+        left = qMin(left, first);
+        right = qMax(right, last);
     }
     return top < 0 ? QRect() : QRect(QPoint(left, top), QPoint(right, bottom)).translated(part.topLeft());
 }
@@ -97,11 +105,11 @@ bool PlayerOverlays::isSeen() const {
     return std::any_of(layers_.cbegin(), layers_.cend(), [](const Held &held) { return held.shown.there && held.shown.as.opacity > 0; });
 }
 
-void PlayerOverlays::setPixels(const QString &name, const QRect &part, const uchar *pixels, qsizetype stride) {
+void PlayerOverlays::setPixels(const QString &name, const QRect &part, const uchar *pixels, qsizetype stride, bool loosely) {
     const auto it = layers_.find(name);
     // Read before the layer changed its size, or left.
     if (it == layers_.end() || it->pixels.isNull() || !whole(it->want.at).contains(part)) return;
-    const QRect changed = difference(it->pixels, part, pixels, stride);
+    const QRect changed = difference(it->pixels, part, pixels, stride, loosely);
     for (int y = changed.top(); y <= changed.bottom(); ++y) {
         std::memcpy(it->pixels.scanLine(y) + qsizetype(changed.x()) * 4,
                     pixels + (y - part.y()) * stride + qsizetype(changed.x() - part.x()) * 4, size_t(changed.width()) * 4);

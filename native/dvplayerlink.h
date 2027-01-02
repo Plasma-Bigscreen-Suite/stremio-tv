@@ -37,7 +37,8 @@ signals:
     // Any answer, taken or not.
     void answered(int request, const QJsonObject &body);
     // The player did not take a request; error is its code.
-    void refused(const QString &command, const QString &error);
+    // request is what was sent, its address included.
+    void refused(const QJsonObject &request, const QString &error);
     // The connection is over, other than by close(). reason holds no private data.
     void lost(const QString &reason);
 
@@ -55,7 +56,7 @@ private:
     QTimer full_;                 // the player does not read: again in a moment
     QLocalSocket socket_;
     QByteArray buffer_;
-    QHash<int, QString> asked_;   // requests without an answer yet
+    QHash<int, QJsonObject> asked_; // requests without an answer yet
     int sequence_ = 0;
     bool ready_ = false;
 };

@@ -174,8 +174,10 @@ private slots:
             external.setPlayer(&mpv);
             external.setControl(&control);
             external.setMode("off");
+            external.setSoundDelay(120);
         }
-        QCOMPARE(changed.count(), 3);
+        QCOMPARE(changed.count(), 4);
+        QCOMPARE(external.soundDelay(), 120);
         QCOMPARE(external.player(), &mpv);
         QCOMPARE(external.control(), &control);
         QCOMPARE(external.mode(), QStringLiteral("off"));
@@ -219,7 +221,92 @@ private slots:
         QCOMPARE(film.value("audio_device").toString(), QStringLiteral("alsa/hdmi:CARD=Test,DEV=0"));
         // The sample has no sound that could be passed through.
         QCOMPARE(film.value("audio_mode").toString(), QStringLiteral("auto"));
+        QCOMPARE(film.value("audio_delay_ms"), QJsonValue(0));
         QVERIFY(rig.get("time-pos").toDouble() >= 2);
+    }
+
+    // With every film, and at once when it is changed during one.
+    void soundDelay() {
+        Rig rig;
+        auto &player = rig.display.player;
+        rig.external.setSoundDelay(120);
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        QCOMPARE(player.last("load").value("audio_delay_ms"), QJsonValue(120));
+        QVERIFY(player.last("set").isEmpty());
+        rig.external.setSoundDelay(130);
+        QTRY_COMPARE(player.soundDelay, 130);
+        QCOMPARE(player.last("set").value("audio_delay_ms"), QJsonValue(130));
+        // While the desktop has the display nobody is told; the film has it when it goes on.
+        player.home();
+        QVERIFY(rig.suspended());
+        rig.external.setSoundDelay(40);
+        rig.pause(false);
+        QVERIFY(rig.outside());
+        QCOMPARE(player.soundDelay, 40);
+        QCOMPARE(player.last("set").value("audio_delay_ms"), QJsonValue(130));
+        // The next episode.
+        const QString next = kDolbyVision + "?episode=2";
+        QVERIFY(rig.prepare(next));
+        rig.open(next);
+        QTRY_COMPARE(rig.loads(), 3);
+        QVERIFY(rig.outside());
+        QCOMPARE(player.last("load").value("url").toString(), next);
+        QCOMPARE(player.last("load").value("audio_delay_ms"), QJsonValue(40));
+        // Nothing of it reaches libmpv.
+        QCOMPARE(rig.mpv.ownProperty("audio-delay").toDouble(), 0.0);
+    }
+
+    // The film plays all the same, in the external player, and the log says it once.
+    void aPlayerWithoutSoundDelay() {
+        Rig rig;
+        auto &player = rig.display.player;
+        player.takesDelay = false;
+        rig.external.setSoundDelay(120);
+        logged.clear();
+        const auto before = qInstallMessageHandler(keepLog);
+        rig.resumeAt = 2;
+        rig.open(kDolbyVision);
+        const bool played = rig.outside();
+        rig.external.setSoundDelay(130);
+        const bool next = rig.prepare(kDolbyVision + "?episode=2");
+        rig.resumeAt = 0;
+        rig.open(kDolbyVision + "?episode=2");
+        const bool followed = support::waitFor([&] { return rig.loads() == 3; }) && rig.outside();
+        qInstallMessageHandler(before);
+        QVERIFY(played && next && followed);
+        QVERIFY(!player.last("load").contains("audio_delay_ms"));
+        QCOMPARE(player.requests.first().value("audio_delay_ms"), QJsonValue(120));
+        QCOMPARE(player.requests.at(1).value("start").toDouble(), 2.0);
+        QVERIFY(player.last("set").isEmpty());
+        QCOMPARE(logged.filter("sound delay").size(), 1);
+        QCOMPARE(rig.told("external-fallback"), QVariantList());
+    }
+
+    void aRefusedSoundDelay_data() {
+        QTest::addColumn<QString>("error");
+        QTest::addColumn<bool>("again");
+        QTest::newRow("unknown to it") << "bad-value" << false;
+        // Between two films: says nothing about what it takes.
+        QTest::newRow("without a film") << "no-film" << true;
+    }
+    void aRefusedSoundDelay() {
+        QFETCH(QString, error);
+        QFETCH(bool, again);
+        Rig rig;
+        auto &player = rig.display.player;
+        rig.open(kDolbyVision);
+        QVERIFY(rig.outside());
+        player.refusals.insert("set", error);
+        rig.external.setSoundDelay(50);
+        QTRY_COMPARE(player.last("set").value("audio_delay_ms"), QJsonValue(50));
+        QTest::qWait(100);
+        rig.external.setSoundDelay(60);
+        QTest::qWait(200);
+        QCOMPARE(player.last("set").value("audio_delay_ms"), QJsonValue(again ? 60 : 50));
+        QCOMPARE(player.state, QStringLiteral("playing"));
+        QVERIFY(rig.outside());
+        QCOMPARE(rig.told("external-fallback"), QVariantList());
     }
 
     void transport() {

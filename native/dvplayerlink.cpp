@@ -50,7 +50,7 @@ int DvPlayerLink::send(const QString &command, QJsonObject members, std::vector<
     if (!ready_) return 0;
     members.insert(QStringLiteral("id"), ++sequence_);
     members.insert(QStringLiteral("cmd"), command);
-    asked_.insert(sequence_, command);
+    asked_.insert(sequence_, members);
     Q_ASSERT(files.size() <= kMaxFiles);
     lines_.push_back({QJsonDocument(members).toJson(QJsonDocument::Compact) + '\n', std::move(files)});
     if (!full_.isActive()) write();
@@ -106,11 +106,11 @@ void DvPlayerLink::take(const QByteArray &line) {
     const QJsonObject body = QJsonDocument::fromJson(line).object();
     const QString event = body.value(QStringLiteral("event")).toString();
     if (event.isEmpty()) {
-        const int request = body.value(QStringLiteral("id")).toInt();
-        const QString command = asked_.take(request);
-        if (!command.isEmpty()) emit answered(request, body);
-        if (!command.isEmpty() && !body.value(QStringLiteral("ok")).toBool())
-            emit refused(command, body.value(QStringLiteral("error")).toString());
+        const int id = body.value(QStringLiteral("id")).toInt();
+        const QJsonObject request = asked_.take(id);
+        if (request.isEmpty()) return;
+        emit answered(id, body);
+        if (!body.value(QStringLiteral("ok")).toBool()) emit refused(request, body.value(QStringLiteral("error")).toString());
     } else if (event == QLatin1String("hello")) {
         if (body.value(QStringLiteral("protocol")).toInt() != kProtocol) {
             drop(QStringLiteral("another protocol"));

@@ -84,7 +84,10 @@ ExternalPlayer::ExternalPlayer(Times times, QObject *parent) : QObject(parent), 
         if (resume && takeUp_ && phase_ == Phase::Suspended && control_) control_->dispatch(QStringLiteral("play"));
     });
 
-    connect(&link_, &DvPlayerLink::ready, this, &ExternalPlayer::load);
+    connect(&link_, &DvPlayerLink::ready, this, [this] {
+        takesDelay_ = true;
+        load();
+    });
     connect(&link_, &DvPlayerLink::received, this, &ExternalPlayer::onEvent);
     connect(&link_, &DvPlayerLink::lost, this, [this](const QString &reason) {
         qInfo().noquote() << "External player:" << reason;
@@ -93,11 +96,7 @@ ExternalPlayer::ExternalPlayer(Times times, QObject *parent) : QObject(parent), 
         else if (loaded_) cutOff();
         else fail(reason);
     });
-    connect(&link_, &DvPlayerLink::refused, this, [this](const QString &command, const QString &error) {
-        if (command == QLatin1String("load")) fail(error);
-        else if (command == QLatin1String("seek")) setSeeking(false);
-        else if (command == QLatin1String("play") || command == QLatin1String("pause")) pauseAsked_ = false;
-    });
+    connect(&link_, &DvPlayerLink::refused, this, &ExternalPlayer::onRefused);
 }
 
 ExternalPlayer::~ExternalPlayer() {
@@ -122,6 +121,13 @@ void ExternalPlayer::setMode(const QString &mode) {
     if (mode_ == mode) return;
     mode_ = mode;
     emit changed();
+}
+
+void ExternalPlayer::setSoundDelay(int ms) {
+    if (soundDelay_ == ms) return;
+    soundDelay_ = ms;
+    emit changed();
+    if (loaded_ && takesDelay_) link_.send(QStringLiteral("set"), {{"audio_delay_ms", ms}});
 }
 
 // ---- what the page asks of the player ----
@@ -483,9 +489,32 @@ void ExternalPlayer::load() {
         {"require_dolby_vision", true},
     };
     if (device != QLatin1String("auto")) film.insert(QStringLiteral("audio_device"), device);
+    if (takesDelay_) film.insert(QStringLiteral("audio_delay_ms"), soundDelay_);
     loaded_ = true;
     placed_ = kSubtitles;
     link_.send(QStringLiteral("load"), film);
+}
+
+void ExternalPlayer::onRefused(const QJsonObject &request, const QString &error) {
+    const QString command = request.value(QStringLiteral("cmd")).toString();
+    const bool film = command == QLatin1String("load");
+    // A player from before the sound delay refuses a request for the one member it does not know.
+    // The film matters more than the delay: it is asked for again without.
+    const bool unknown = film ? error == QLatin1String("bad-value") || error == QLatin1String("bad-request")
+                              : error != QLatin1String("no-film");
+    if (unknown && request.contains(QStringLiteral("audio_delay_ms"))) {
+        if (std::exchange(takesDelay_, false)) qInfo() << "External player: it does not take the sound delay";
+        if (film) {
+            loaded_ = false;
+            load();
+        }
+    } else if (film) {
+        fail(error);
+    } else if (command == QLatin1String("seek")) {
+        setSeeking(false);
+    } else if (command == QLatin1String("play") || command == QLatin1String("pause")) {
+        pauseAsked_ = false;
+    }
 }
 
 // The desktop can be seen again.

@@ -53,9 +53,9 @@ bool PageLayers::parse(const QVariantMap &map, Report &report) {
             if (!layer.as.solid.isValid()) return false;
         }
         const auto inside = [&](const QVariant &rect) { return toRect(rect) & layer.as.at; };
-        for (const char *member : {"dirty", "check"}) {
+        for (const auto &[member, parts] : {std::pair("dirty", &layer.dirty), std::pair("check", &layer.check)}) {
             for (const QVariant &rect : said.value(QLatin1String(member)).toList())
-                if (const QRect part = inside(rect); !part.isEmpty()) layer.read << part;
+                if (const QRect part = inside(rect); !part.isEmpty()) *parts << part;
         }
         for (const QVariant &value : said.value(QStringLiteral("live")).toList()) {
             const QVariantMap live = value.toMap();
@@ -75,7 +75,7 @@ void PageLayers::report(const QVariantMap &map) {
     }
     bool pixels = false, known = report.mark == current_.mark;
     for (const Layer &layer : std::as_const(report.layers)) {
-        pixels |= !layer.read.isEmpty();
+        pixels |= !layer.read().isEmpty();
         known &= layer.as.solid.isValid() || overlays_->has(layer.id);
     }
     if (known) {
@@ -102,7 +102,7 @@ QList<PictureWindow::Part> PageLayers::wanted() {
     for (auto report = pending_.crbegin(); report != pending_.crend(); ++report) {
         add(parts, report->strip);
         for (const Layer &layer : report->layers) {
-            for (const QRect &at : layer.read) add(parts, at);
+            for (const QRect &at : layer.read()) add(parts, at);
             for (const Live &live : layer.live) add(parts, live.at);
         }
     }
@@ -135,11 +135,9 @@ int PageLayers::number(const Report &report, const QList<PictureWindow::Part> &p
     return number;
 }
 
-bool PageLayers::copy(const Layer &layer, const QRect &at, const QList<PictureWindow::Part> &parts) {
-    const auto [pixels, stride] = find(parts, at);
-    if (!pixels) return false;
-    overlays_->setPixels(layer.id, at.translated(-layer.as.at.topLeft()), pixels, stride);
-    return true;
+void PageLayers::copy(const Layer &layer, const QRect &at, const QList<PictureWindow::Part> &parts, bool loosely) {
+    if (const auto [pixels, stride] = find(parts, at); pixels)
+        overlays_->setPixels(layer.id, at.translated(-layer.as.at.topLeft()), pixels, stride, loosely);
 }
 
 void PageLayers::place(const Report &report) {
@@ -158,14 +156,15 @@ void PageLayers::arrived(const QList<PictureWindow::Part> &parts) {
         if (number(pending_.at(i), parts) != pending_.at(i).mark) continue;
         // It may have come, or come again, only after the picture was drawn.
         for (const Layer &layer : pending_.at(i).layers)
-            for (const QRect &at : layer.read)
+            for (const QRect &at : layer.read())
                 if (!find(parts, at).first) return emit stale();
         current_ = pending_.at(i);
         pending_.remove(0, i + 1);
         if (!pending_.isEmpty()) since_.start();
         place(current_);
         for (const Layer &layer : std::as_const(current_.layers)) {
-            for (const QRect &at : layer.read) copy(layer, at, parts);
+            for (const QRect &at : layer.dirty) copy(layer, at, parts);
+            for (const QRect &at : layer.check) copy(layer, at, parts, true);
             for (const Live &live : layer.live) copy(layer, live.at, parts);
         }
         overlays_->commit();

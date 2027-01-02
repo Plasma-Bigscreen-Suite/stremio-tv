@@ -49,7 +49,9 @@ private:
     struct Layer {
         QString id, kind;
         PlayerOverlays::Layer as;
-        QList<QRect> read;    // once, with this report
+        QList<QRect> dirty;   // to read once, with this report: what has changed,
+        QList<QRect> check;   // and what should not have
+        QList<QRect> read() const { return dirty + check; }
         QList<Live> live;     // in every picture
     };
     struct Report {
@@ -60,7 +62,7 @@ private:
     static bool parse(const QVariantMap &map, Report &report);
     static int number(const Report &report, const QList<PictureWindow::Part> &parts);
     void place(const Report &report);
-    bool copy(const Layer &layer, const QRect &at, const QList<PictureWindow::Part> &parts);
+    void copy(const Layer &layer, const QRect &at, const QList<PictureWindow::Part> &parts, bool loosely = false);
 
     PlayerOverlays *overlays_;
     QList<Report> pending_;   // oldest first

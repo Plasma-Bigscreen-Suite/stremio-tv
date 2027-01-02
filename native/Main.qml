@@ -83,6 +83,7 @@ Window {
         player: mpv
         control: appControl
         mode: shell.dolbyVisionMode
+        soundDelay: shell.dolbyVisionDelay
         onKeyPressed: (key, repeat) => shell.remoteKey(key, repeat)
     }
 

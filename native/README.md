@@ -78,7 +78,8 @@ Three levels, each run by `native/dev/run-tests.sh <level>` inside the dev conta
 - `component`: the other `native/tests/tst_*.cpp` programs, one class each against fake
   peers: the D-Bus endpoint on a private bus, the phone setup page over 127.0.0.1, the Home
   Assistant link against a real Mosquitto and a fake broker, the shell bridge with a fake
-  screensaver, libmpv with `vo=null`, the HDR surface on a small compositor inside the test
+  screensaver, libmpv with `vo=null`, the video item in a window between two screens of different
+  scale (on Xvfb, for its OpenGL), the HDR surface on a small compositor inside the test
   (`fakecompositor.h`), and Dolby Vision against a display service and an external player that
   speak the real protocols (`fakedisplay.h`; the integration level runs them as `fake-display`).
 - `integration` (default): `test/integration/native.test.js` launches the real binary on
@@ -179,6 +180,11 @@ no setting for it.
   the window from the last position known, as after any failure.
 - The external player opens `http://` and `https://` addresses. A title an add-on names in any other
   way, a file of this machine for one, stays with libmpv.
+- *Settings → Dolby Vision sound delay* (0 to 300 ms, shown where *Dolby Vision* is) holds the
+  sound back on a TV that is later with this picture than the soundbar is with the sound. It goes
+  with every `load` as `audio_delay_ms`, and as a `set` when it is changed during a film; libmpv's
+  own sound is never delayed. A player that does not know the member gets the film without it,
+  and the log says so once per connection.
 - An add-on's subtitle file, which the external player cannot take, moves the film into the
   window. Playback speed and subtitle size have no effect in the external player.
 - Surround passthrough is all or nothing there: it is used when the codec of the track that plays

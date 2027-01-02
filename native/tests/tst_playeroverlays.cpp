@@ -250,6 +250,29 @@ private slots:
         QCOMPARE(rig.shown(19, 9), QColor(Qt::green));
     }
 
+    // What a second look finds: rounding is no change, and what is one comes without it.
+    void rounding() {
+        Rig rig;
+        rig.overlays.setLayers({{"bar", at({0, 0, 20, 10})}});
+        rig.fill("bar", plain({20, 10}, QColor(100, 100, 100)));
+        rig.overlays.commit();
+        QVERIFY(rig.settled(1));
+        QImage seen = plain({20, 10}, QColor(102, 98, 100));
+        const auto look = [&] {
+            rig.overlays.setPixels("bar", seen.rect(), seen.constBits(), seen.bytesPerLine(), true);
+            rig.overlays.commit();
+        };
+        look();
+        QVERIFY(rig.settled(1));
+        seen.setPixelColor(7, 3, QColor(103, 100, 100));
+        seen.setPixelColor(9, 5, Qt::red);
+        look();
+        QVERIFY(rig.settled(2));
+        QCOMPARE(rig.ops(1).first().toObject().value("rect").toArray(), (QJsonArray{7, 3, 3, 3}));
+        QCOMPARE(rig.shown(9, 5), QColor(Qt::red));
+        QCOMPARE(rig.shown(0, 0), QColor(100, 100, 100));
+    }
+
     // Small changes far from each other: the large box around them is not sent.
     void scatteredChanges() {
         Rig rig;
