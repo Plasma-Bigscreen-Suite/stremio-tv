@@ -11,6 +11,9 @@ namespace {
 // The external player reports the position once a second: more than this off is a jump.
 constexpr double kJump = 2;
 
+// Subtitles as the external player shows them unless it is told something else.
+const QJsonObject kSubtitles{{"subtitle_scale", 1.0}, {"subtitle_margin_x", 19.0}, {"subtitle_margin_y", 34.0}, {"subtitle_align_x", "center"}};
+
 QString trackType(const QVariantMap &track) { return track.value(QStringLiteral("type")).toString(); }
 QString trackId(const QVariantMap &track) { return track.value(QStringLiteral("id")).toString(); }
 
@@ -93,7 +96,7 @@ ExternalPlayer::ExternalPlayer(Times times, QObject *parent) : QObject(parent), 
     connect(&link_, &DvPlayerLink::refused, this, [this](const QString &command, const QString &error) {
         if (command == QLatin1String("load")) fail(error);
         else if (command == QLatin1String("seek")) setSeeking(false);
-        else pauseAsked_ = false;
+        else if (command == QLatin1String("play") || command == QLatin1String("pause")) pauseAsked_ = false;
     });
 }
 
@@ -171,6 +174,12 @@ bool ExternalPlayer::takeCommand(const QStringList &args) {
 }
 
 void ExternalPlayer::takeOption(const QString &name, const QVariant &value) {
+    if (name.startsWith(QLatin1String("sub-"))) {
+        // libmpv gets it in its own time: what it has may not be this yet.
+        subtitleOptions_.insert(name, value);
+        placeSubtitles();
+        return;
+    }
     if (passesThrough()) return;
     if (name == QLatin1String("pause")) {
         const bool pause = value.toBool();
@@ -192,6 +201,32 @@ void ExternalPlayer::takeOption(const QString &name, const QVariant &value) {
         // It has one speed.
         report(name, 1.0);
     }
+}
+
+void ExternalPlayer::setForwarding(bool forwarding) {
+    if (forwarding_ == forwarding) return;
+    forwarding_ = forwarding;
+    placeSubtitles();
+}
+
+// Their size is a setting. Where they are is so that they stay clear of the page's controls, which
+// counts only while those are in the picture.
+void ExternalPlayer::placeSubtitles() {
+    if (!loaded_ || !placesSubtitles_ || phase_ != Phase::Playing) return;
+    const auto option = [this](const char *name) {
+        return subtitleOptions_.value(QLatin1String(name), player_->ownProperty(QLatin1String(name)));
+    };
+    const auto own = [&](const char *name, double least, double most) { return qBound(least, option(name).toDouble(), most); };
+    QJsonObject place = kSubtitles;
+    place.insert(QStringLiteral("subtitle_scale"), own("sub-scale", 0.25, 4));
+    if (forwarding_) {
+        place.insert(QStringLiteral("subtitle_margin_x"), std::round(own("sub-margin-x", 0, 960)));
+        place.insert(QStringLiteral("subtitle_margin_y"), std::round(own("sub-margin-y", 0, 720)));
+        place.insert(QStringLiteral("subtitle_align_x"), option("sub-align-x").toString());
+    }
+    if (place == placed_) return;
+    placed_ = place;
+    link_.send(QStringLiteral("set"), place);
 }
 
 QVariant ExternalPlayer::property(const QString &name) const {
@@ -449,6 +484,7 @@ void ExternalPlayer::load() {
     };
     if (device != QLatin1String("auto")) film.insert(QStringLiteral("audio_device"), device);
     loaded_ = true;
+    placed_ = kSubtitles;
     link_.send(QStringLiteral("load"), film);
 }
 
@@ -497,6 +533,7 @@ void ExternalPlayer::hangUp() {
     next_ = {};
     probe_.cancel();
     setSound(QString(), {});
+    emit hungUp();
 }
 
 void ExternalPlayer::suspend(bool pressHome) {
@@ -573,6 +610,8 @@ void ExternalPlayer::onState(const QJsonObject &body) {
         suspend(true);
         return;
     }
+    // One from before it could does not say who has the keys either.
+    placesSubtitles_ = body.contains(QStringLiteral("keys"));
     const bool paused = state == QLatin1String("paused");
     if (!paused && state != QLatin1String("playing")) return;
     if (phase_ == Phase::Loading) {
@@ -582,6 +621,7 @@ void ExternalPlayer::onState(const QJsonObject &body) {
         setSeeking(false);
         // Paused from the start is paused all the same.
         if (paused_) pausedTooLong_.start(times_.pausedTooLong);
+        placeSubtitles();
     }
     setBuffering(body.value(QStringLiteral("buffering")).toBool());
     // An event from before our own play or pause must not undo it.
@@ -636,6 +676,10 @@ void ExternalPlayer::onKey(const QJsonObject &body) {
     if (old_ && !loaded_ && action == QLatin1String("down")) {
         if (body.value(QStringLiteral("key")).toString() == QLatin1String("KEY_HOMEPAGE")) return suspend(true);
         if (name == QLatin1String("GoBack") || name == QLatin1String("Escape")) return leave(QStringLiteral("closed"));
+    }
+    if (forwarding_ && !body.value(QStringLiteral("handled")).toBool()) {
+        emit remoteKey(body.value(QStringLiteral("key")).toString(), action);
+        return;
     }
     if (name.isEmpty() || action == QLatin1String("up") || body.value(QStringLiteral("handled")).toBool()) return;
     emit keyPressed(name, action == QLatin1String("repeat"));
@@ -716,6 +760,7 @@ void ExternalPlayer::setSound(const QString &driver, const QVariantMap &output) 
 void ExternalPlayer::setHeld(bool held) {
     if (held_ == held) return;
     held_ = held;
+    emit heldChanged();
     report(QStringLiteral("exclusive-display"), held);
 }
 

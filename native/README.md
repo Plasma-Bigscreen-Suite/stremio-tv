@@ -26,6 +26,11 @@ browser-based UI tests.
 | `externalplayer.*` | Dolby Vision through the external player: stands in for libmpv behind `MpvController` while that has the display |
 | `exclusivedisplay.*` | client of `org.bigscreen.ExclusiveDisplay`, the session service that hands over the display |
 | `dvplayerlink.*` | the connection to the external player's control socket |
+| `playerui.*` | the page's own controls over a film in the external player: when the page is drawn off-screen, who has the remote's keys, and what happens when one side falls silent |
+| `picturewindow.*`, `viewswitch.*` | a window that is never shown, its parts read back without waiting for the GPU; how the page's view gets there and back |
+| `pagelayers.*`, `picturechannel.h` | `shell.picture`: what the page reports about its layers, matched with the picture it speaks of |
+| `playeroverlays.*`, `sealedimage.*` | the pictures the external player has of the page: only what differs is sent |
+| `remotekeys.*`, `filmpace.*` | the remote's keys as key events; whether the film's pictures still come in time |
 | `shellbridge.*` | `window.shell`: subtitle fetch, clipboard, quit, screensaver inhibit, update request |
 | `mpris.*` | MPRIS player on the session bus: state from the UI, position from libmpv, controls through the control hook's renderer path |
 | `homeassistant.*` | `shell.homeAssistant`: MQTT link to Home Assistant (libmosquitto), discovery, last will, commands |
@@ -49,7 +54,7 @@ cmake --build native/build
 STREMIO_TV_WINDOWED=1 ./native/build/stremio-tv-native   # windowed, for development
 ```
 
-Qt 6.5 or newer is required. A source build loads the UI straight from `../ui`, so
+Qt 6.6 or newer is required. A source build loads the UI straight from `../ui`, so
 UI edits only need an app restart.
 
 ## Flatpak
@@ -181,6 +186,32 @@ no setting for it.
 - The stream's address can hold credentials. It goes over the player's private socket and into no
   log; of the player's error messages only the code is kept.
 
+## The page's controls over an external film
+
+While the external player has the display, the desktop has no output and the page cannot be seen. The
+app can then draw the page off-screen and hand its visible parts (bars, menus, notices) to the
+player, which lays them over the film. `docs/dv-player-ui-interface.md` is the agreement with the
+page, `docs/dv-player-ui-native-notes.md` has the shell's side.
+
+This is **off unless asked for**. The web view changes windows for it, and the web engine frees its
+pictures on the thread of the window that drew them: with Qt's threaded render loop, the default,
+that can abort the application. So it needs the single-threaded loop, whose effect on ordinary
+playback has yet to be measured on a TV.
+
+| Variable | Effect |
+| --- | --- |
+| `STREMIO_TV_RENDER_LOOP=basic` | Qt Quick draws on one thread (`QSG_RENDER_LOOP`, if set, wins); turns the page's controls on |
+| `STREMIO_TV_PLAYER_UI=off` | never, whatever the render loop |
+| `STREMIO_TV_PLAYER_UI=on` | also with another render loop; only for trying it out |
+
+- Without a film in the external player, or with a player that does not take pictures, nothing
+  differs: that one shows its own controls and the page gets the keys it has no use for.
+- The player gives its keys away as long as it hears `alive`, which is sent while the page answers
+  and its pictures arrive. Otherwise it takes them back and shows its own controls; once the page is
+  well for a while it starts again. After Back was held for 2 s the player keeps them for that film.
+- A kind of layer during which the film's pictures come late gets a simpler form for the rest of the
+  playback (`calm`); menus and the like may then arrive in slices.
+
 ## Audio passthrough (Atmos/DTS) checklist
 
 1. *Settings → Audio output device*: pick the HDMI ALSA device (`alsa/hdmi:CARD=…`).
@@ -209,6 +240,7 @@ no setting for it.
 | `STREMIO_TV_WINDOWED=1` | don't force fullscreen |
 | `STREMIO_TV_UI=/path/index.html` | load a different UI build |
 | `STREMIO_TV_TEST=1` | enable the screenshot hook used by tests |
+| `STREMIO_TV_RENDER_LOOP`, `STREMIO_TV_PLAYER_UI` | see "The page's controls over an external film" |
 | `STREMIO_TV_HDR_UNTAGGED=1` | with `STREMIO_TV_TEST=1`: use the HDR surface on a compositor without colour management (wrong colours; the tests' compositor has none) |
 | `STREMIO_TV_MPV_LOG=v` | more mpv logging (`v`, `debug`, `trace`); default `warn` |
 | `STREMIO_TV_MPV_OPTIONS="hwdec=no"` | extra mpv options, comma-separated, applied after the defaults |

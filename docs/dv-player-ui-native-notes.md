@@ -1,28 +1,43 @@
 # Player UI over a Dolby Vision film: notes of the native side
 
-The contract is `docs/dv-player-ui-interface.md` on the page's branch. This file holds what the
-native side needs from it or assumes where it says nothing. What the contract says wins.
+The contract is `docs/dv-player-ui-interface.md` on the page's branch, and what it says wins. This
+file says how the shell keeps it and what it assumes where the contract leaves room.
 
-## Needed from the page
+## How the shell keeps it
 
-1. **One report per page frame that holds the whole state**, not a difference: every layer with its
-   name, its box in CSS pixels (fractions allowed, relative to the viewport), whether it shows, its
-   fade time, its `z`, and for the scrim a colour and an opacity in place of pixels. The shell
-   compares it with the last one.
-2. **What changed inside a layer**, as boxes in CSS pixels in the same report. None: nothing was
-   painted. A report without boxes for a layer that the shell has never read means all of it.
-3. **The report comes after the change**, in the animation frame or later. Web channel and picture
-   arrive by different ways, so the shell goes on reading a reported box for 300 ms and sends only
-   what differs; the page need not wait for its own painting.
-4. **For an animation**: a report at its start with the box it will need at most, and one at its end.
-   Between the two the shell reads that box in every picture it draws.
-5. **An answer to a ping** each 500 ms, from the page's event loop.
-6. **`visible` at once.** A layer that is hidden keeps its picture (the page holds it drawn), so
-   that showing it costs no pixels.
+- **Off unless asked for.** The view moves only with Qt Quick's single-threaded render loop
+  (`STREMIO_TV_RENDER_LOOP=basic`), or when `STREMIO_TV_PLAYER_UI=on` says so. Otherwise `state.on`
+  stays false for good, and the external player shows its own controls.
+- **Keys are key events** of the view, trusted ones. `shell.onRemoteKey` is silent while the player
+  forwards its keys and works as before otherwise. The shell makes the repeats of held arrows itself
+  (600 ms, then every 40 ms): the remote's own keyboard sends none.
+- **A report is one batch** if it changes eight layers or fewer. With more, what is seen goes first.
+- **Pixels are compared always**, those in `dirty` too. A repeated or too large `dirty` costs a read
+  and no upload.
+- **A larger picture that is not seen yet** is uploaded in slices and faded in once it is complete.
+- **Slices of something in sight** (Stats) only for a kind in `calm`.
+- **Subtitles**: `sub-scale` always reaches the external player; `sub-margin-x`, `sub-margin-y` and
+  `sub-align-x` only while it forwards its keys, as its own controls are somewhere else.
 
-## What the shell gives
+## What it assumes
 
-- The film's picture size, ratio and refresh rate, and whether the off-screen mode is on.
-- Per layer state that is too slow for the film: `reduced`, by name, until the film ends.
-- Keys as trusted key events in the page (`keydown`, `repeat`, `keyup`); not `shell.onRemoteKey`
-  while the mode is on.
+1. **The display can be back before the desktop has an output.** The view cannot move then: in a
+   window without an output it would stand still. So `exclusive-display` may turn false a moment
+   *before* the view is back and `on` is false, the other way round than in section 2. The page
+   ignores `blur` while `on` is set, which covers it.
+2. **`resync` also means "I have no picture with your number"**: the newest report has been without
+   one for 1.5 s. A report with a new number is the right answer. At most once in 1.5 s.
+3. **`ready` false is not a fault.** The page then neither gets the keys nor loses its place: the
+   shell waits. Without `alive` the player takes its keys back after its own 1.5 s.
+4. **After a fallback `on` turns true again** by itself about a second later, unless Back was held.
+   The keys follow when `pong` says `ready` and a first report has been found in a picture.
+5. **Between two films that keep the display `on` stays set** and the view stays off-screen. Another
+   picture size comes as a new `state`, with `on` true before and after.
+6. **`calm` grows one kind at a time** and is empty again with the next hand-over of the display. What
+   counts is the rate of the film's own pictures with nothing over them, so a film that had something
+   over it from the first second on has nothing to compare with yet, and nothing is called late.
+
+## Measured by the shell, per look (2 s)
+
+Pictures the film got, whether anything was over it, and the bytes sent per kind. Under 95 % of the
+film's own rate twice in a row, the kind that sent the most is put into `calm`.

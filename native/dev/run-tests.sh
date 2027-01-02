@@ -36,11 +36,22 @@ if [ "$COVERAGE" = ON ]; then
 fi
 export LANG=C.UTF-8
 
-# run_qtest PROGRAM: one Qt Test program, JUnit into $RESULTS, plain text on stdout.
+# run_qtest PROGRAM: one Qt Test program, JUnit into $RESULTS, plain text on stdout. Those that
+# draw with OpenGL need a compositor: Qt's offscreen platform has none.
 run_qtest() {
     name=$(basename "$1")
     echo "=== $name"
-    QT_QPA_PLATFORM=offscreen "$1" -o "$RESULTS/$name.xml,junitxml" -o -,txt
+    case "$name" in
+        tst_picturewindow|tst_playerui)
+            (
+                . "$(dirname "$0")/weston-env.sh"
+                status=0
+                "$1" -o "$RESULTS/$name.xml,junitxml" -o -,txt || status=$?
+                kill "$WESTON_PID" && wait "$WESTON_PID" || true
+                exit "$status"
+            ) ;;
+        *) QT_QPA_PLATFORM=offscreen "$1" -o "$RESULTS/$name.xml,junitxml" -o -,txt ;;
+    esac
 }
 
 status=0

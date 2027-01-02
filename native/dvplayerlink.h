@@ -11,6 +11,10 @@
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QObject>
+#include <QTimer>
+#include <deque>
+#include <vector>
+#include "sealedimage.h"
 
 class DvPlayerLink : public QObject {
     Q_OBJECT
@@ -23,12 +27,15 @@ public:
     // Hangs up without a word: the player ends its film and gives the display back.
     void close();
     bool isReady() const { return ready_; }
-    // Nothing is sent before ready().
-    void send(const QString &command, QJsonObject members = {});
+    // Nothing is sent before ready(). files go along with the request: its members say what for.
+    // The number of the request, which its answer has; 0 when it was not sent.
+    int send(const QString &command, QJsonObject members = {}, std::vector<FileHandle> files = {});
 
 signals:
     void ready();
     void received(const QString &event, const QJsonObject &body);
+    // Any answer, taken or not.
+    void answered(int request, const QJsonObject &body);
     // The player did not take a request; error is its code.
     void refused(const QString &command, const QString &error);
     // The connection is over, other than by close(). reason holds no private data.
@@ -38,6 +45,14 @@ private:
     void read();
     void take(const QByteArray &line);
     void drop(const QString &reason);
+    void write();
+    // Written here and not by the socket, which cannot send files.
+    struct Line {
+        QByteArray bytes;
+        std::vector<FileHandle> files;
+    };
+    std::deque<Line> lines_;
+    QTimer full_;                 // the player does not read: again in a moment
     QLocalSocket socket_;
     QByteArray buffer_;
     QHash<int, QString> asked_;   // requests without an answer yet

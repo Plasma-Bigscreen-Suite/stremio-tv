@@ -86,6 +86,19 @@ Window {
         onKeyPressed: (key, repeat) => shell.remoteKey(key, repeat)
     }
 
+    // The page's controls over such a film: while the player has the display the view is drawn
+    // off-screen and its parts are sent there.
+    PictureChannel {
+        id: picture
+        WebChannel.id: "picture"
+    }
+
+    PlayerUi {
+        player: externalPlayer
+        channel: picture
+        view: web
+    }
+
     WebEngineProfile {
         id: profile
         // Persistent so localStorage (addons, settings, progress) survives.
@@ -116,7 +129,7 @@ Window {
         settings.showScrollBars: false
         settings.focusOnNavigationEnabled: true
         webChannel: WebChannel {
-            registeredObjects: [shell, mpv, homeAssistant, appControl]
+            registeredObjects: [shell, mpv, homeAssistant, appControl, picture]
         }
 
         Component.onCompleted: {

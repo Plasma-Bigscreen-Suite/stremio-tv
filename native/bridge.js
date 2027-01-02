@@ -44,6 +44,7 @@
       const mpv = channel.objects.mpv;
       const ha = channel.objects.homeAssistant;
       const control = channel.objects.bridgeControl;
+      const picture = channel.objects.picture;
 
       let fetchSeq = 0;
       const pendingFetches = new Map();
@@ -122,6 +123,17 @@
           complete: (id, result) => control.complete(id, result),
           onRequest: listeners(control.requested),
           onCancel: listeners(control.cancelled),
+        } : null,
+        // While the page is drawn off-screen for a film in the external player
+        // (docs/dv-player-ui-interface.md).
+        picture: picture ? {
+          state: () => picture.state,
+          onState: listeners(picture.stateChanged),
+          onTaken: listeners(picture.taken),
+          onResync: listeners(picture.resync),
+          onPing: listeners(picture.ping),
+          report: (report) => picture.report(report),
+          pong: (n, health) => picture.pong(n, health),
         } : null,
         homeAssistant: ha ? {
           configure: (settings) => ha.configure(settings),
