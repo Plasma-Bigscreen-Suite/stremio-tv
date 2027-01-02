@@ -105,6 +105,37 @@ private slots:
         QCOMPARE(bridge.hdrMode(), QStringLiteral("auto"));
     }
 
+    void dolbyVisionMode() {
+        ShellBridge bridge;
+        QSignalSpy changed(&bridge, &ShellBridge::dolbyVisionModeChanged);
+        QCOMPARE(bridge.dolbyVisionMode(), QStringLiteral("auto"));
+        QCOMPARE(bridge.property("dolbyVisionOffered").toBool(), false);
+        bridge.setDolbyVisionMode(QStringLiteral("off"));
+        bridge.setDolbyVisionMode(QStringLiteral("off"));
+        QCOMPARE(bridge.dolbyVisionMode(), QStringLiteral("off"));
+        QCOMPARE(changed.count(), 1);
+        bridge.setDolbyVisionMode(QStringLiteral("undefined"));
+        QCOMPARE(bridge.dolbyVisionMode(), QStringLiteral("auto"));
+        QSignalSpy next(&bridge, &ShellBridge::nextAnnounced);
+        bridge.prepareNext(QStringLiteral("http://a.example/2.mkv"));
+        QCOMPARE(next.count(), 1);
+        QCOMPARE(next.at(0).at(0).toString(), QStringLiteral("http://a.example/2.mkv"));
+    }
+
+    void dolbyVisionDelay() {
+        ShellBridge bridge;
+        QSignalSpy changed(&bridge, &ShellBridge::dolbyVisionDelayChanged);
+        QCOMPARE(bridge.dolbyVisionDelay(), 0);
+        bridge.setDolbyVisionDelay(120);
+        bridge.setDolbyVisionDelay(120);
+        QCOMPARE(bridge.dolbyVisionDelay(), 120);
+        QCOMPARE(changed.count(), 1);
+        bridge.setDolbyVisionDelay(1000);
+        QCOMPARE(bridge.dolbyVisionDelay(), 300);
+        bridge.setDolbyVisionDelay(-10);
+        QCOMPARE(bridge.dolbyVisionDelay(), 0);
+    }
+
     void proxyFetch() {
         HttpServer http;
         ShellBridge bridge;

@@ -251,6 +251,7 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
   await homeAssistantChecks();
   await passthroughPauseChecks();
   await hdrChecks();
+  await dolbyVisionChecks();
 
   await check('no uncaught page errors', pageErrors.length === 0, pageErrors.join(' | '));
   await saveJsCoverage();
@@ -568,6 +569,265 @@ flow('native player flow against a fake shell', async ({ check, cleanup }) => {
     await press('Escape', 400);
     if (await playerOpen()) await press('Escape', 400);
     await check('player closed after the HDR check', !(await playerOpen()));
+  }
+
+  // Settings → Dolby Vision sound delay, with the remote: Left and Right step, OK opens the list.
+  async function soundDelayChecks() {
+    const sel = '.screen:not(.hidden) [data-setting="dolby-vision-delay"]';
+    const value = async () => /^Dolby Vision sound delay(\d+) ms\./.exec(await page.locator(sel).textContent())?.[1];
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('stv.settings') || '{}').dolbyVisionDelay);
+    const focused = () => page.evaluate((q) => document.activeElement === document.querySelector(q), sel);
+    const told = () => page.evaluate(() => window.__mpvLog.filter((l) => l[0] === 'dolbyVisionDelay').map((l) => l[1]).join());
+    const hold = async (key) => {
+      await page.keyboard.down(key);
+      for (let i = 0; i < 40; i++) await page.keyboard.down(key);
+      await page.keyboard.up(key);
+      await page.waitForTimeout(100);
+    };
+    await page.evaluate(() => { window.__mpvLog.length = 0; });
+    await page.evaluate(() => document.querySelector('.screen:not(.hidden) [data-setting="dolby-vision"]').focus());
+    await press('ArrowDown', 150);
+    await check('sound delay: below Dolby Vision, 0 by default', (await focused()) && (await value()) === '0', await value());
+    await press('ArrowRight');
+    await press('ArrowRight');
+    await check('sound delay: Right adds 10 ms, and the focus stays', (await value()) === '20' && (await stored()) === 20 && await focused(), await value());
+    await press('ArrowLeft');
+    await check('sound delay: Left takes 10 ms off', (await value()) === '10' && (await stored()) === 10 && await focused(), await value());
+    await check('sound delay: the shell hears of every step', (await told()) === '10,20,10', await told());
+    await hold('ArrowRight');
+    await check('sound delay: held Right ends at 300 ms', (await value()) === '300' && (await stored()) === 300 && await focused(), await value());
+    await hold('ArrowLeft');
+    await check('sound delay: held Left ends at 0 and stays in the row', (await value()) === '0' && (await stored()) === 0 && await focused(), await value());
+    await press('ArrowLeft', 300);
+    await check('sound delay: at 0 Left goes to the menu, as from any row', await page.evaluate(() => !!document.activeElement.closest('[data-nav-stop]')));
+    await page.evaluate((q) => document.querySelector(q).focus(), sel);
+    await press('Enter', 300);
+    await press('Escape', 300);
+    await check('sound delay: Back in the list changes nothing', (await stored()) === 0 && (await value()) === '0');
+    await press('Enter', 300);
+    for (let i = 0; i < 12; i++) await press('ArrowDown', 30);
+    await press('Enter', 400);
+    await check('sound delay: OK opens the list to pick from', (await value()) === '120' && (await stored()) === 120 && await focused(), await value());
+    await check('sound delay: Up and Down leave the row', await (async () => {
+      await press('ArrowUp', 150);
+      return page.evaluate(() => document.activeElement.dataset.setting === 'dolby-vision');
+    })());
+  }
+
+  // ---- Dolby Vision through the external player: the setting, and a film that has the display ----
+  async function dolbyVisionChecks() {
+    const sel = '.screen:not(.hidden) [data-setting="dolby-vision"]';
+    const openSettings = async () => {
+      await page.evaluate(() => window.stremioTV.router.show('settings'));
+      await page.waitForSelector('.screen:not(.hidden) [data-setting="hdr"]', { timeout: 5000 });
+      await page.waitForTimeout(300);
+    };
+    const labels = () => page.locator('.screen:not(.hidden) .setting-item .li-title').allTextContents();
+    await openSettings();
+    await check('Dolby Vision: no setting without the player for it', (await page.locator(sel).count()) === 0);
+    const without = await labels();
+    await page.evaluate(() => { window.__fakeMpv.state.dolbyVision = true; });
+    await openSettings();
+    const row = () => page.locator(sel).textContent();
+    await check('Dolby Vision: a setting with it, automatic by default', (await row()).startsWith('Dolby VisionAutomatic.'), await row());
+    const now = await labels();
+    const added = ['Dolby Vision', 'Dolby Vision sound delay'];
+    await check('Dolby Vision: two rows more, after HDR video, and nothing else',
+      now.slice(now.indexOf('HDR video') + 1).slice(0, 2).join('|') === added.join('|')
+      && now.filter((l) => !added.includes(l)).join('|') === without.join('|'), now.join('|'));
+    await check('Dolby Vision: they look like their neighbour', await page.evaluate((q) => {
+      const item = document.querySelector(q);
+      const style = (n) => [n, ...n.querySelectorAll('.li-title, .li-sub, svg')].map((part) => {
+        const c = getComputedStyle(part);
+        return [part.getAttribute('class'), c.padding, c.margin, c.fontSize, c.color, c.backgroundColor, part === n ? n.offsetWidth : ''].join();
+      }).join('|');
+      return [item, item.nextElementSibling].every((n) => style(n) === style(item.previousElementSibling));
+    }, sel));
+    await shot('n10-settings-dolby-vision');
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('stv.settings') || '{}').dolbyVision);
+    await page.evaluate((q) => document.querySelector(q).focus(), sel);
+    await press('Enter', 300);
+    await press('Escape', 300);
+    await check('Dolby Vision: Back changes nothing', (await stored()) !== 'off' && (await row()).startsWith('Dolby VisionAutomatic.'));
+    await press('Enter', 300);
+    await press('ArrowDown', 150);
+    await press('Enter', 400);
+    await check('Dolby Vision: Off is stored and shown', (await stored()) === 'off' && (await row()).startsWith('Dolby VisionOff.'), await row());
+    await soundDelayChecks();
+
+    const open = async (next) => {
+      await page.evaluate(async ([url, more]) => {
+        window.__mpvLog.length = 0;
+        window.__next = null;
+        (await import('./js/player.js')).openPlayer({ url, meta: { type: 'movie', id: 'mock:movie3', name: 'Mock Movie 3' }, streamTitle: 'x',
+          nextVideo: more ? { id: 'mock:next' } : null, onNext: (video) => { window.__next = video.id; } });
+      }, [`${mockAddon.BASE}/sample.webm`, next]);
+      await page.waitForTimeout(700);
+    };
+    const fake = (fn, ...args) => page.evaluate(([f, a]) => window.__fakeMpv[f](...a), [fn, args]);
+    const paused = () => page.evaluate(() => window.__fakeMpv.state.pause);
+    const controls = () => page.evaluate(() => document.getElementById('player-root').classList.contains('show-controls'));
+    const toasts = () => page.locator('#toast-root .toast').allTextContents();
+    await open();
+    const told = await page.evaluate(() => window.__mpvLog.map((l) => ({ dolbyVisionMode: `dv=${l[1]}`, dolbyVisionDelay: `delay=${l[1]}` }[l[0]] ?? l[1])));
+    await check('Dolby Vision: the shell hears of the settings before the file is opened', ['dv=off', 'delay=120'].every((l) => told.includes(l)
+      && told.indexOf(l) < told.indexOf('loadfile')), told.join(' '));
+
+    // The film has the whole display: the window loses the focus, which means nothing.
+    await fake('emit', 'exclusive-display', true);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.waitForTimeout(200);
+    await check('Dolby Vision: losing the focus does not pause it', !(await paused()) && !(await controls()));
+    // The remote's keys arrive through the shell and do what they do in the window.
+    const at = await page.evaluate(() => window.__fakeMpv.state.time);
+    await fake('key', 'MediaFastForward');
+    await page.waitForTimeout(900);
+    await check('Dolby Vision: a forwarded key seeks', (await page.evaluate(() => window.__fakeMpv.state.time)) >= at + 10);
+    await fake('key', 'Enter');
+    await page.waitForTimeout(100);
+    await fake('key', 'Enter', true);
+    await page.waitForTimeout(100);
+    await check('Dolby Vision: a held key counts once', await paused());
+    await fake('key', 'Enter');
+    await page.waitForTimeout(100);
+    await check('Dolby Vision: and once more resumes', !(await paused()));
+
+    // The desktop is back with the film paused: as after any pause.
+    await fake('emit', 'pause', true);
+    await page.waitForTimeout(1200);
+    await fake('emit', 'exclusive-display', false);
+    await page.waitForTimeout(100);
+    await check('Dolby Vision: back in the window, paused, the controls show', (await controls()) && await playerOpen());
+    await fake('emit', 'external-waiting', 'Yielded');
+    await page.waitForTimeout(100);
+    await check('Dolby Vision: a line says why it stays paused', (await toasts()).includes('The TV screen is in use. The film stays paused.'), (await toasts()).join('|'));
+    await press('Enter', 300);
+    await fake('emit', 'exclusive-display', true);
+    await fake('emit', 'exclusive-display', false);
+    await fake('emit', 'external-fallback', 'Busy');
+    await page.waitForTimeout(100);
+    await check('Dolby Vision: a line says that it plays without', (await toasts()).includes('Dolby Vision is not available right now. Playing without it.')
+      && !(await paused()) && await playerOpen(), (await toasts()).join('|'));
+    await shot('n11-dolby-vision-notice');
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.waitForTimeout(200);
+    await check('Dolby Vision: in the window the focus counts again', await paused());
+
+    // Left with the remote, and seen to the end.
+    await fake('end', 'closed');
+    await page.waitForTimeout(200);
+    await check('Dolby Vision: Back in the film closes the player', !(await playerOpen()) && (await page.evaluate(() => window.__next)) === null);
+    await open(true);
+    await fake('emit', 'exclusive-display', true);
+    await fake('key', 'MediaStop');
+    await page.waitForTimeout(200);
+    await check('Dolby Vision: a forwarded Stop closes the player', !(await playerOpen()) && await page.evaluate(() => window.__mpvLog.some((l) => l[1] === 'stop')));
+    await open(true);
+    await fake('emit', 'exclusive-display', true);
+    await fake('emit', 'exclusive-display', false);
+    await fake('end', 'eof');
+    await page.waitForTimeout(200);
+    await check('Dolby Vision: the end goes on to the next episode', (await page.evaluate(() => window.__next)) === 'mock:next');
+
+    // ---- one episode after the other, without giving the display back in between ----
+    const log = () => page.evaluate(() => window.__mpvLog.map((l) => (l[0] === 'set' ? 'set' : l[1] === 'loadfile' || l[0] === 'prepareNext' ? `${l[0] === 'prepareNext' ? 'prepare' : 'load'}` : l[1])).filter((l) => ['stop', 'load', 'prepare'].includes(l)).join());
+    const setting = (value) => page.evaluate((v) => window.stremioTV.Storage.setSettings({ dolbyVision: v }), value);
+    const episode = async (n) => {
+      await page.evaluate(async (number) => {
+        const { getMeta } = await import('./js/addons.js');
+        const meta = await getMeta('series', 'mock:series1');
+        await (await import('./js/streams.js')).playFlow(meta, meta.videos[number - 1], { preferBinge: 'mock-hd' });
+      }, n);
+      await page.waitForTimeout(700);
+      await fake('emit', 'exclusive-display', true);
+      await page.evaluate(() => { window.__mpvLog.length = 0; });
+    };
+    const label = () => page.evaluate(() => document.querySelector('#player-root .pl-sub')?.textContent.slice(0, 6) || '');
+    const until = (what) => page.waitForFunction((w) => window.__mpvLog.some((l) => l[0] === w || l[1] === w), what, { timeout: 5000 }).then(() => true, () => false);
+    const answer = (dolbyVision) => page.evaluate((d) => window.__fakeMpv.emit('external-next', { url: window.__mpvLog.findLast((l) => l[0] === 'prepareNext')[1], dolbyVision: d }), dolbyVision);
+    const pressNext = () => page.evaluate(() => [...document.querySelectorAll('#player-root .player-btn')].find((b) => b.textContent.includes('Next episode')).click());
+    const leave = () => page.evaluate(async () => (await import('./js/player.js')).closePlayer());
+    const watched = (n) => page.evaluate((id) => JSON.parse(localStorage.getItem('stv.watched') || '{}')['series:mock:series1']?.[id], `mock:series1:1:${n}`);
+    await setting('auto');
+
+    await episode(1);
+    await page.waitForTimeout(600);
+    await check('next episode: nobody looks for it in the middle of a film', (await log()) === '', await log());
+    await page.evaluate(() => window.shell.mpv.command('seek', 1700, 'absolute'));
+    await check('next episode: near the end it is found and looked into, unseen', (await until('prepareNext')) && (await modalCount()) === 0);
+    await answer(true);
+    await page.waitForTimeout(600);
+    await check('next episode: once', (await log()) === 'prepare', await log());
+    await fake('end', 'eof');
+    await page.waitForTimeout(200);
+    await check('next episode: it follows at the end, and the display is kept', (await log()) === 'prepare,load' && (await modalCount()) === 0
+      && (await label()) === 'S01E02', `${await log()} ${await label()}`);
+    await check('next episode: the finished one is saved as seen', (await watched(1))?.done === true && (await watched(1)).time >= 1700, JSON.stringify(await watched(1)));
+    await fake('emit', 'exclusive-display', true);
+    await page.waitForTimeout(600);
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await page.waitForTimeout(100);
+    await check('next episode: it has the display as well', !(await paused()));
+
+    // The button, long before anything is prepared: the film goes on until the answer is there.
+    await page.evaluate(() => { window.__mpvLog.length = 0; });
+    await pressNext();
+    await pressNext();
+    await page.waitForTimeout(300);
+    await check('next episode: the button waits for the answer, with the film running', (await log()) === '' && (await playerOpen()) && (await label()) === 'S01E02');
+    await until('prepareNext');
+    await answer(true);
+    await page.waitForTimeout(200);
+    await check('next episode: then it follows', (await log()) === 'prepare,load' && (await label()) === 'S01E03', `${await log()} ${await label()}`);
+    await leave();
+
+    await episode(1);
+    await pressNext();
+    await until('prepareNext');
+    await answer(false);
+    await page.waitForTimeout(200);
+    await check('next episode: one that is not Dolby Vision gives the display back first', (await log()) === 'prepare,stop,load' && (await label()) === 'S01E02',
+      `${await log()} ${await label()}`);
+    await leave();
+
+    await episode(1);
+    await pressNext();
+    await until('prepareNext');
+    const asked = Date.now();
+    await page.waitForFunction(() => window.__mpvLog.some((l) => l[1] === 'stop'), undefined, { timeout: 15000 }).catch(() => {});
+    await check('next episode: without an answer it gives the display back after a while', Date.now() - asked > 5000 && (await until('loadfile'))
+      && (await log()) === 'prepare,stop,load', `${Date.now() - asked} ms ${await log()}`);
+    await leave();
+
+    // The film is over before the answer: the shell gave the display back by itself.
+    await episode(1);
+    await page.evaluate(() => window.shell.mpv.command('seek', 1700, 'absolute'));
+    await until('prepareNext');
+    await fake('emit', 'exclusive-display', false);
+    await fake('end', 'eof');
+    await page.waitForTimeout(300);
+    await check('next episode: known too late, it starts as in the window', (await modalText()).includes('Finding streams'), await modalText());
+    await until('loadfile');
+    await page.waitForTimeout(200);
+    await check('next episode: and plays', (await log()) === 'prepare,stop,load' && (await label()) === 'S01E02', `${await log()} ${await label()}`);
+    await leave();
+
+    // Turned off during the film, and left while the button was waiting.
+    await episode(1);
+    await setting('off');
+    await pressNext();
+    await page.waitForTimeout(300);
+    await check('next episode: with the setting Off nothing is prepared', (await log()) === 'stop' && (await modalText()).includes('Finding streams'), await log());
+    await until('loadfile');
+    await leave();
+    await setting('auto');
+    await episode(1);
+    await pressNext();
+    await until('prepareNext');
+    await leave();
+    await answer(true);
+    await page.waitForTimeout(300);
+    await check('next episode: Stop while it waits is the end of it', (await log()) === 'prepare,stop' && !(await playerOpen()), await log());
   }
 
   // ---- Settings → Passthrough pause: Dolby/DTS pause signal (patched mpv) ----

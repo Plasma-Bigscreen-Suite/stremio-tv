@@ -74,6 +74,16 @@ Use a new request ID for each `get_state`: a repeated ID returns the remembered 
 other added fields it is not sent to Home Assistant, and MPRIS has no counterpart: its `Pause` is
 a plain pause.
 
+### A film that has the whole display
+
+`media.exclusive_display` is `true` while a Dolby Vision film plays in the external player, which
+has the whole display: nothing of the desktop can be seen, windows and layer-shell surfaces
+included. Otherwise the key is not there. It turns `true` when the display is asked for and goes
+once the desktop is back; `StateChanged` is sent for both. Commands, content identity, position and
+`audio_open` are the same as for any other film. The desktop is asked for with `Yield` of
+`org.bigscreen.ExclusiveDisplay`, not through this hook. Like `audio_open` it is the shell's own
+answer, not the page's, and is not sent to Home Assistant.
+
 Mutating calls wait for a renderer acknowledgement, with a bounded timeout and
 cancellation signal. A cancelled slow metadata lookup cannot later stop playback
 or navigate. Duplicate request IDs return cached responses; changing a request

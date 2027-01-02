@@ -33,6 +33,11 @@ struct StreamRange {
 
 StreamRange streamRange(const QVariantMap &videoParams, const QVariantList &tracks);
 
+// The Dolby Vision profile of the video that a file will play, from the stream's own
+// configuration record (mpv's `dolby-vision-profile`); 0 without one. Works before mpv has
+// chosen a track: then the file's first video counts, as it does for mpv.
+int dolbyVisionProfile(const QVariantList &tracks);
+
 // Why this stream stays in the embedded (SDR) picture; empty when the HDR surface can show it.
 // appliesDolbyVision: mpv has a renderer that applies Dolby Vision metadata (hasGpuNext()).
 QString embeddedReason(const StreamRange &range, bool appliesDolbyVision);

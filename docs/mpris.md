@@ -69,7 +69,7 @@ test bus of the Docker end-to-end test; on an installed Flatpak see "Checking by
 
 - Status and metadata are the state the web UI already publishes to the control hook
   (`get_state`'s `media`).
-- The position is read from libmpv at the moment it is asked for. With nothing loaded in libmpv
+- The position is read from libmpv (or the external player) at the moment it is asked for. With nothing loaded in libmpv
   it falls back to the published position.
 - Every control goes through the control hook's renderer command path (`BridgeControl`, then
   `ui/js/bridgecontrol.js`, then the player's command handler), so the player's own pause and
@@ -94,6 +94,10 @@ focus back. The bridge then sends `play` through the control hook, only if its r
 exists, the content is the same, the player is still paused and no other interruption holds it.
 The resume arrives through the control hook, not through MPRIS, because the bridge prefers the
 hook (next section).
+
+While a Dolby Vision film has the whole display (`native/README.md`, "Dolby Vision through the
+external player") the window has no focus and nothing pauses for it. MPRIS shows the same player
+with the same track; `Position` comes from the external player.
 
 ## With Bigscreen Bridge
 

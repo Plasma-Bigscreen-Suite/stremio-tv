@@ -8,6 +8,7 @@ const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function fakeMpv({ ao, format }) {
   const listeners = { property: () => {}, loaded: () => {}, end: () => {} };
+  const report = (name, value) => setImmediate(() => listeners.property(name, value));
   const mpv = {
     set: (name, value) => {
       mpv.sets.push(`${name}=${value}`);
@@ -18,11 +19,11 @@ function fakeMpv({ ao, format }) {
     command: () => {},
     onProperty: (cb) => { listeners.property = cb; return () => { listeners.property = () => {}; }; },
     onFileLoaded: (cb) => { listeners.loaded = cb; return () => {}; },
-    onEndFile: () => () => {},
+    onEndFile: (cb) => { listeners.end = cb; return () => {}; },
+    report, end: (reason) => listeners.end(reason, ''),
     sets: [], aid: 'auto', open: null, loaded: false, stuck: false, track: true,
     load: () => { mpv.loaded = true; follow(); setImmediate(() => listeners.loaded()); },
   };
-  const report = (name, value) => setImmediate(() => listeners.property(name, value));
   function follow() {
     const wanted = mpv.track && mpv.aid !== 'no';
     if (mpv.stuck && !wanted) return;
@@ -163,4 +164,74 @@ test('says so when the output does not close, playback resumes or the player goe
   const gone = closed.video.releaseAudio();
   closed.video.destroy();
   assert.equal(await gone, false);
+});
+
+// ---- the film has the display to itself (Dolby Vision through the external player) ----
+
+test('paused and resumed with the remote: the sound comes back like after play()', async () => {
+  const { mpv, video } = await player({ ao: 'alsa', format: 's16' });
+  mpv.report('exclusive-display', true);
+  await later(10);
+  assert.equal(video.ownsDisplay, true);
+  assert.deepEqual(await video.releaseAudio(), { audio_open: false });
+  await later(10);
+  mpv.report('pause', false);
+  await later(10);
+  assert.equal(video.paused, false);
+  assert.equal(mpv.open, 'alsa');
+  mpv.report('pause', true);
+  await later(10);
+  assert.equal(video.paused, true);
+  assert.equal(mpv.open, 'alsa', 'a plain pause leaves the output open');
+  mpv.report('exclusive-display', false);
+  await later(10);
+  assert.equal(video.ownsDisplay, false);
+});
+
+test('looks into the next film, and leaves the display to it', async () => {
+  const { mpv, video } = await player({ ao: 'alsa', format: 's16' });
+  const asked = [];
+  const commands = [];
+  window.shell.prepareNext = (url) => asked.push(url);
+  mpv.command = (...args) => commands.push(args[0]);
+  mpv.report('external-next', { url: 'http://a.example/0.mkv', dolbyVision: true });
+  for (const [url, dolbyVision] of [['http://a.example/2.mkv', true], ['http://a.example/3.mkv', false]]) {
+    const answer = video.prepareNext(url);
+    mpv.report('external-next', { url: 'http://a.example/other.mkv', dolbyVision: !dolbyVision });
+    mpv.report('external-next', { url, dolbyVision });
+    assert.equal(await answer, dolbyVision);
+  }
+  assert.deepEqual(asked, ['http://a.example/2.mkv', 'http://a.example/3.mkv']);
+  const sets = mpv.sets.length;
+  video.destroy({ keepDisplay: true });
+  assert.deepEqual(commands, []);
+  assert.equal(mpv.sets.length, sets);
+});
+
+test('the end of the film before does not end the one that follows it', async () => {
+  const { mpv, video } = await player({ ao: 'alsa', format: 's16' }, { load: false });
+  let ended = 0;
+  video.addEventListener('ended', () => ended++);
+  mpv.end('eof');
+  assert.equal(ended, 0);
+  mpv.load();
+  await later(10);
+  mpv.end('eof');
+  assert.equal(ended, 1);
+});
+
+test('says when the display changes hands, why, and that the viewer left', async () => {
+  const { mpv, video } = await player({ ao: 'alsa', format: 's16' });
+  const heard = [];
+  for (const type of ['displaychange', 'notice', 'closed', 'ended', 'error']) {
+    video.addEventListener(type, (e) => heard.push(e.detail ? `${type}: ${e.detail}` : type));
+  }
+  mpv.report('exclusive-display', true);
+  mpv.report('external-fallback', 'Busy');
+  mpv.report('external-waiting', 'Yielded');
+  await later(10);
+  mpv.end('stop');
+  mpv.end('closed');
+  assert.deepEqual(heard, ['displaychange', 'notice: Dolby Vision is not available right now. Playing without it.',
+    'notice: The TV screen is in use. The film stays paused.', 'closed']);
 });

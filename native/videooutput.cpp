@@ -143,7 +143,7 @@ bool VideoOutput::eventFilter(QObject *watched, QEvent *event) {
 void VideoOutput::onMpvEvent(const mpv_event &event) {
     switch (event.event_id) {
     case MPV_EVENT_HOOK:
-        opening(static_cast<mpv_event_hook *>(event.data)->id);
+        if (event.reply_userdata == kHook) opening(static_cast<mpv_event_hook *>(event.data)->id);
         break;
     case MPV_EVENT_VIDEO_RECONFIG:
         if (!decided_) decide();

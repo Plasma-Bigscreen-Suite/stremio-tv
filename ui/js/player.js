@@ -20,7 +20,7 @@ import { Storage } from './storage.js';
 import { el, toast, formatTime, pickerModal, hasOpenModal, closeAllModals } from './ui.js';
 import { getSubtitles } from './addons.js';
 import {
-  MpvVideo, nativeMpvAvailable, applyAudioOutput, applyHdrMode, pauseBurstsSupported, trackLabel, audioTrackDetails, audioOutputSummary,
+  MpvVideo, nativeMpvAvailable, applyAudioOutput, applyHdrMode, applyDolbyVisionMode, applyDolbyVisionDelay, pauseBurstsSupported, trackLabel, audioTrackDetails, audioOutputSummary,
 } from './mpv-video.js';
 import { iconSvg } from './icons.js';
 import { createStatsPanel } from './stats.js';
@@ -34,6 +34,10 @@ import { createCastPreview, createCastPanel } from './castpanel.js';
 import { createSkip } from './skipbutton.js';
 
 const SEEK_COMMIT_MS = 650;
+// The next episode after a film that has the display to itself: how long before the end it is
+// prepared, and how long the button waits for that when it was not.
+const NEXT_AHEAD_S = 120;
+const NEXT_WAIT_MS = 10000;
 const AUTOHIDE_MS = 5000;
 const HA_INTERVAL_MS = 15000;
 const WATCH_MS = 2000;        // catch-up watchdog poll
@@ -111,6 +115,9 @@ export function openPlayer(ctx) {
     speed: 1,
     prevFocus: document.activeElement,
     scoped: false,
+    next: null,                // the next episode, being prepared or ready
+    goingOn: false,            // on the way to it
+    abort: new AbortController(),
   });
 
   // ---- control buttons ----
@@ -126,11 +133,27 @@ export function openPlayer(ctx) {
   }
   const playBtn = button('pause', 'Pause', () => togglePlay(), { 'data-nav-default': '' });
   s.playBtn = playBtn;
-  const goNext = ctx.nextVideo && ctx.onNext ? () => {
-    const next = ctx.nextVideo;
-    closePlayer();
-    ctx.onNext(next);
+  // A film that has the display to itself: the next stream is found and looked into ahead of
+  // time. When it is Dolby Vision too it follows right away; with anything else, or without an
+  // answer, the display goes back first and the next episode starts as it always does.
+  const prepareNext = () => (s.next ??= (async () => {
+    if (!ctx.findNext || Storage.getSettings().dolbyVision === 'off') return null;
+    const { found, url } = await ctx.findNext(ctx.nextVideo, s.abort.signal);
+    return { found, keepDisplay: !!url && await video.prepareNext(url) };
+  })().catch(() => null));
+  const goNext = ctx.nextVideo && ctx.onNext ? async () => {
+    let ready = null;
+    if (video.ownsDisplay) {
+      if (s.goingOn) return;
+      s.goingOn = true;
+      ready = await Promise.race([prepareNext(), new Promise((resolve) => setTimeout(resolve, NEXT_WAIT_MS))]);
+      if (session !== s) return;
+    }
+    closePlayer({ keepDisplay: !!ready?.keepDisplay && video.ownsDisplay });
+    ctx.onNext(ctx.nextVideo, ready?.found);
   } : null;
+  const nextIsNear = () => goNext && video.ownsDisplay && video.duration > 0
+    && video.currentTime >= Math.min(video.duration - NEXT_AHEAD_S, s.skip?.creditsStart() ?? Infinity);
   // Hidden unless an intro, a recap or the credits are playing.
   const skipBtn = button('forward', 'Skip', () => s.skip?.activate(), { class: 'focusable player-btn hidden', 'data-skip': '' });
   button('subtitles', 'Subtitles', () => subtitleMenu());
@@ -157,6 +180,8 @@ export function openPlayer(ctx) {
     const settings = Storage.getSettings();
     applyAudioOutput(video.mpv, settings);
     applyHdrMode(settings);
+    applyDolbyVisionMode(settings);
+    applyDolbyVisionDelay(settings);
     if (settings.passthroughPause === 'bursts') {
       pauseBurstsSupported(video.mpv).then((ok) => { video.pauseBursts = ok; });
     }
@@ -178,13 +203,16 @@ export function openPlayer(ctx) {
   video.addEventListener('waiting', () => root.classList.add('loading'));
   video.addEventListener('playing', () => { root.classList.remove('loading'); refreshPlayButton(); s.cast?.onPlaying(); });
   video.addEventListener('pause', () => { refreshPlayButton(); s.cast?.tick(); });
-  video.addEventListener('timeupdate', () => { if (s.pendingSeek === null) updateBar(); s.cast?.tick(); s.skip?.tick(); });
+  video.addEventListener('timeupdate', () => { if (s.pendingSeek === null) updateBar(); s.cast?.tick(); s.skip?.tick(); if (nextIsNear()) prepareNext(); });
   video.addEventListener('ended', () => {
     saveProgress();
     if (goNext) goNext();
     else closePlayer();
   });
   video.addEventListener('error', () => fail('This stream could not be played'));
+  // Left with the remote while the film had the display to itself.
+  video.addEventListener('closed', () => closePlayer());
+  video.addEventListener('notice', (e) => toast(e.detail));
 
   // Keep the display awake only while playing (main process powerSaveBlocker).
   const notifyPlayback = () => window.shell?.setPlaybackActive?.(!video.paused && !video.ended);
@@ -206,6 +234,7 @@ export function openPlayer(ctx) {
   // (silence, or the Dolby/DTS pause signal on passthrough) leaves the app
   // now in front without sound.
   s.pauseForBackground = () => {
+    if (video.ownsDisplay) return;
     if (!video.paused && !video.ended) {
       video.pause();
       refreshPlayButton();
@@ -214,6 +243,12 @@ export function openPlayer(ctx) {
     }
     video.releaseAudioForBackground?.();
   };
+  // Back in the window with the film paused: the controls stay up, as after any pause.
+  video.addEventListener('displaychange', () => {
+    // Taken up again, maybe hours later: what was prepared is out of date.
+    if (video.ownsDisplay) s.next = null;
+    if (!video.ownsDisplay && video.paused && !hasOpenModal()) setMode('controls');
+  });
   s.onVisibility = () => { if (document.hidden) s.pauseForBackground(); };
   window.addEventListener('blur', s.pauseForBackground);
   document.addEventListener('visibilitychange', s.onVisibility);
@@ -846,7 +881,8 @@ function makeKeyHandler(s) {
   };
 }
 
-export function closePlayer() {
+// keepDisplay: the next episode follows without the display going back to the desktop.
+export function closePlayer({ keepDisplay = false } = {}) {
   const s = session;
   if (!s) return;
   session = null;
@@ -855,6 +891,7 @@ export function closePlayer() {
   clearInterval(s.haTimer);
   clearInterval(s.watchTimer);
   s.stats.destroy();
+  s.abort.abort();
   setCommandHandler(null);
   publishState(IDLE_STATE);
   clearTimeout(s.autohideTimer);
@@ -868,7 +905,7 @@ export function closePlayer() {
   document.removeEventListener('visibilitychange', s.onVisibility);
   window.shell?.setPlaybackActive?.(false);
   if (s.video.isNative) {
-    s.video.destroy();
+    s.video.destroy({ keepDisplay });
   } else {
     s.video.pause();
     s.video.removeAttribute('src');

@@ -31,6 +31,8 @@ const QSet<QString> kSettable = {
 
 // The reply that says the held pause is over.
 constexpr quint64 kPauseReply = 1;
+// The hook that holds an opened file for the stand-in (VideoOutput has 2 and 3).
+constexpr quint64 kOpenedHook = 4;
 
 void wakeup(void *ctx) {
     auto *core = static_cast<MpvCore *>(ctx);
@@ -163,6 +165,11 @@ void MpvController::command(const QStringList &args) {
         qWarning().noquote() << "Refusing mpv command" << args.first();
         return;
     }
+    if (standIn_ && standIn_->takeCommand(args)) return;
+    run(args);
+}
+
+void MpvController::run(const QStringList &args) {
     std::vector<QByteArray> storage;
     storage.reserve(args.size());
     std::vector<const char *> argv;
@@ -180,6 +187,7 @@ void MpvController::setOption(const QString &name, const QVariant &value) {
         qWarning().noquote() << "Refusing to set mpv property" << name;
         return;
     }
+    if (standIn_) standIn_->takeOption(name, value);
     if (name == QLatin1String("pause") && pauseHold_ != PauseHold::None) {
         wantedPause_ = value.toBool();
         if (pauseHold_ == PauseHold::LettingGo) setPause(wantedPause_, 0);
@@ -229,7 +237,38 @@ void MpvController::holdPause(bool hold) {
     }
 }
 
+void MpvController::setStandIn(MpvStandIn *standIn) {
+    if (!standIn_ && standIn && available()) mpv_hook_add(core_->handle, kOpenedHook, "on_preloaded", 0);
+    standIn_ = standIn;
+}
+
+void MpvController::setFileHook(std::function<void(quint64)> opened) {
+    opened_ = std::move(opened);
+    if (available()) mpv_hook_add(core_->handle, kOpenedHook, "on_preloaded", 0);
+}
+
+void MpvController::continueFile(quint64 hook) { mpv_hook_continue(core_->handle, hook); }
+
+void MpvController::stopFile() { run({QStringLiteral("stop")}); }
+
+void MpvController::openFileAt(const QString &url, double seconds, bool paused) {
+    setPause(paused, 0);
+    mpv_set_property_string(core_->handle, "start", QByteArray::number(seconds, 'f', 3).constData());
+    run({QStringLiteral("loadfile"), url, QStringLiteral("replace")});
+}
+
+void MpvController::forgetStart() { mpv_set_property_string(core_->handle, "start", "none"); }
+
+void MpvController::tellAll() {
+    for (const char *name : kObserved) emit propertyChanged(QLatin1String(name), ownProperty(QLatin1String(name)));
+}
+
 QVariant MpvController::getProperty(const QString &name) const {
+    const QVariant value = standIn_ ? standIn_->property(name) : QVariant();
+    return value.isValid() ? value : ownProperty(name);
+}
+
+QVariant MpvController::ownProperty(const QString &name) const {
     if (!available()) return {};
     mpv_node node;
     if (mpv_get_property(core_->handle, name.toUtf8().constData(), MPV_FORMAT_NODE, &node) < 0)
@@ -243,10 +282,8 @@ QVariantMap MpvController::getProperties(const QStringList &names) const {
     QVariantMap result;
     if (!available()) return result;
     for (const QString &name : names) {
-        mpv_node node;
-        if (mpv_get_property(core_->handle, name.toUtf8().constData(), MPV_FORMAT_NODE, &node) < 0) continue;
-        result.insert(name, mpvNodeToVariant(&node));
-        mpv_free_node_contents(&node);
+        const QVariant value = getProperty(name);
+        if (value.isValid()) result.insert(name, value);
     }
     return result;
 }
@@ -275,6 +312,7 @@ void MpvController::processEvents() {
         mpv_event *event = mpv_wait_event(core_->handle, 0);
         if (event->event_id == MPV_EVENT_NONE) break;
         if (observer_) observer_(*event);
+        if (standIn_ && !standIn_->passes(*event)) continue;
         switch (event->event_id) {
         case MPV_EVENT_PROPERTY_CHANGE: {
             auto *prop = static_cast<mpv_event_property *>(event->data);
@@ -299,6 +337,12 @@ void MpvController::processEvents() {
                               << "hwdec" << getProperty(QStringLiteral("hwdec-current")).toString();
             break;
         }
+        case MPV_EVENT_HOOK:
+            if (event->reply_userdata != kOpenedHook) break;
+            if (standIn_) standIn_->fileOpened(static_cast<mpv_event_hook *>(event->data)->id);
+            else if (opened_) opened_(static_cast<mpv_event_hook *>(event->data)->id);
+            else continueFile(static_cast<mpv_event_hook *>(event->data)->id);
+            break;
         case MPV_EVENT_SET_PROPERTY_REPLY:
             // mpv reports the property's changes only after this.
             if (event->reply_userdata == kPauseReply && pauseHold_ == PauseHold::LettingGo) {

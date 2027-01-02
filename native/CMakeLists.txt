@@ -33,6 +33,10 @@ qt_add_qml_module(stremio-tv-native
         hdrsurface.cpp hdrsurface.h
         videooutput.cpp videooutput.h
         shellbridge.cpp shellbridge.h
+        dvplayerlink.cpp dvplayerlink.h
+        exclusivedisplay.cpp exclusivedisplay.h
+        filmprobe.cpp filmprobe.h
+        externalplayer.cpp externalplayer.h
         embedreferrer.cpp embedreferrer.h
         bridgecontrol.cpp bridgecontrol.h
         mpris.cpp mpris.h
@@ -60,7 +64,7 @@ endif()
 # written when the process ends.
 option(STREMIO_TV_COVERAGE "Instrument the shell for line coverage" OFF)
 set(STREMIO_TV_OWN_SOURCES mpvcontroller.cpp mpvitem.cpp dynamicrange.cpp hdrsurface.cpp videooutput.cpp shellbridge.cpp embedreferrer.cpp
-    bridgecontrol.cpp mpris.cpp homeassistant.cpp phonesetup.cpp)
+    bridgecontrol.cpp mpris.cpp homeassistant.cpp phonesetup.cpp dvplayerlink.cpp exclusivedisplay.cpp filmprobe.cpp externalplayer.cpp)
 if(STREMIO_TV_COVERAGE)
     target_compile_options(stremio-tv-native PRIVATE --coverage -O0 -fprofile-update=atomic)
     target_link_options(stremio-tv-native PRIVATE --coverage)

@@ -242,6 +242,21 @@ private slots:
     }
 
     // ---- dynamicrange: what a stream is, and what is said about it ----
+    // Before mpv has chosen a track the first video counts; a cover picture never does.
+    void dolbyVisionProfiles() {
+        const QVariantMap audio{{"type", "audio"}, {"selected", true}, {"dolby-vision-profile", 9}};
+        const QVariantMap cover{{"type", "video"}, {"image", true}, {"dolby-vision-profile", 9}};
+        const QVariantMap plain{{"type", "video"}, {"selected", false}};
+        const QVariantMap dolby{{"type", "video"}, {"selected", false}, {"dolby-vision-profile", 8}};
+        QVariantMap chosen = dolby;
+        chosen.insert("selected", true);
+        QCOMPARE(dolbyVisionProfile({}), 0);
+        QCOMPARE(dolbyVisionProfile({audio, cover, plain}), 0);
+        QCOMPARE(dolbyVisionProfile({audio, cover, dolby, plain}), 8);
+        QCOMPARE(dolbyVisionProfile({plain, dolby}), 0);
+        QCOMPARE(dolbyVisionProfile({plain, chosen}), 8);
+    }
+
     void streamRanges() {
         const QVariantMap sdr = {{"gamma", "bt.1886"}};
         const QVariantMap pq = {{"gamma", "pq"}, {"min-luma", 0.005}, {"max-luma", 4000.0}, {"max-cll", 1200.0}, {"max-fall", 250.0},

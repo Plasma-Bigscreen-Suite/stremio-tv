@@ -34,7 +34,7 @@ endif()
 file(GLOB test_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tst_*.cpp")
 foreach(test_source IN LISTS test_sources)
     get_filename_component(name "${test_source}" NAME_WE)
-    qt_add_executable(${name} ${test_source} support.h fakecompositor.h)
+    qt_add_executable(${name} ${test_source} support.h fakecompositor.h fakedisplay.h)
     target_link_libraries(${name} PRIVATE stremio-tv-testlib Qt6::Test)
     target_compile_definitions(${name} PRIVATE TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../..")
     # The test's own copy of an inline function from a shell header (available(), core()) is
@@ -44,3 +44,7 @@ foreach(test_source IN LISTS test_sources)
         target_compile_options(${name} PRIVATE --coverage -O0)
     endif()
 endforeach()
+
+# The display service and the external player as a program, for test/integration.
+qt_add_executable(fake-display fake-display.cpp fakedisplay.h)
+target_link_libraries(fake-display PRIVATE Qt6::DBus Qt6::Network)

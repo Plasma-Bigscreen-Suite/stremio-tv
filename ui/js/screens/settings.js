@@ -3,7 +3,10 @@
 import { el, toast, pickerModal, confirmModal } from '../ui.js';
 import { Storage } from '../storage.js';
 import { oskPrompt } from '../keyboard.js';
-import { nativeMpvAvailable, HDR_MODES, PASSTHROUGH_PRESETS, pauseBurstsSupported } from '../mpv-video.js';
+import {
+  nativeMpvAvailable, HDR_MODES, DOLBY_VISION_MODES, DOLBY_VISION_DELAYS, applyDolbyVisionDelay, dolbyVisionOffered,
+  PASSTHROUGH_PRESETS, pauseBurstsSupported,
+} from '../mpv-video.js';
 import { haAvailable, statusText } from '../homeassistant.js';
 import { icon } from '../icons.js';
 import { castSummary } from './castmore.js';
@@ -181,6 +184,50 @@ export async function render({ router }) {
       },
       { attrs: { 'data-setting': 'hdr' } }
     );
+  }
+
+  // Dolby Vision (only where the box has the external player)
+  if (dolbyVisionOffered()) {
+    const mode = DOLBY_VISION_MODES.find((m) => m.value === settings.dolbyVision) || DOLBY_VISION_MODES[0];
+    settingItem(
+      'Dolby Vision',
+      `${mode.label}. Automatic plays Dolby Vision titles in a player that takes over the whole screen; ` +
+        'with Off they are shown like other HDR titles.',
+      async () => {
+        const chosen = await pickerModal('Dolby Vision', DOLBY_VISION_MODES, { selectedValue: mode.value });
+        if (chosen !== null) {
+          Storage.setSettings({ dolbyVision: chosen });
+          toast('Applies from the next video you play');
+          router.refresh();
+        }
+      },
+      { attrs: { 'data-setting': 'dolby-vision' } }
+    );
+
+    // Found by trying: Left and Right step through the values in the row itself, OK lists them.
+    const delays = DOLBY_VISION_DELAYS.map((d) => d.value);
+    const delay = () => Storage.getSettings().dolbyVisionDelay;
+    const describe = () => `${delay()} ms. Left and Right change it. For when the sound comes before the picture ` +
+      'in Dolby Vision titles that take over the whole screen.';
+    const setDelay = (value) => {
+      Storage.setSettings({ dolbyVisionDelay: value });
+      applyDolbyVisionDelay(Storage.getSettings());
+      item.querySelector('.li-sub').textContent = describe();
+    };
+    const item = settingItem('Dolby Vision sound delay', describe(), async () => {
+      const chosen = await pickerModal('Dolby Vision sound delay', DOLBY_VISION_DELAYS, { selectedValue: delay() });
+      if (chosen !== null) setDelay(chosen);
+    }, { attrs: { 'data-setting': 'dolby-vision-delay' } });
+    item.addEventListener('keydown', (e) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (!step) return;
+      const next = delays[delays.indexOf(delay()) + step];
+      // At 0 a new press of Left goes to the menu, as from any other row.
+      if (next === undefined && step < 0 && !e.repeat) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (next !== undefined) setDelay(next);
+    });
   }
 
   // Home Assistant (native shell only)

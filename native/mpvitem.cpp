@@ -7,6 +7,8 @@
 #include <QOpenGLFramebufferObject>
 #include <QOpenGLFunctions>
 #include <QQuickOpenGLUtils>
+#include <QQuickWindow>
+#include <QSGTextureProvider>
 #include <mpv/render_gl.h>
 #include <vector>
 
@@ -165,6 +167,22 @@ void MpvItem::setMode(Mode mode) {
     if (mode_ == mode) return;
     mode_ = mode;
     update();
+}
+
+// Runs on the render thread while the GUI thread is blocked. Qt's node for the video listens to
+// the window's screenChanged itself, on the render thread, and calls the item's update() from
+// there when the new screen has another scale: a display that went and came back (an external
+// player had it) is enough. Items belong to the GUI thread, so it may not, and itemChange() does it.
+QSGNode *MpvItem::updatePaintNode(QSGNode *node, UpdatePaintNodeData *data) {
+    QSGNode *next = QQuickFramebufferObject::updatePaintNode(node, data);
+    if (next && next != node) disconnect(window(), &QWindow::screenChanged, textureProvider(), nullptr);
+    return next;
+}
+
+void MpvItem::itemChange(ItemChange change, const ItemChangeData &value) {
+    QQuickFramebufferObject::itemChange(change, value);
+    // The framebuffer is made anew in the right size with the next frame.
+    if (change == ItemDevicePixelRatioHasChanged) update();
 }
 
 QQuickFramebufferObject::Renderer *MpvItem::createRenderer() const {

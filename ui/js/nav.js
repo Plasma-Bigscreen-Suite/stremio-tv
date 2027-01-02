@@ -266,6 +266,8 @@ export const Nav = {
       e.preventDefault();
       onKeyDown(new KeyboardEvent('keydown', { key: 'BrowserBack' }));
     });
+    // The remote, while another program has the display and reads it for us.
+    window.shell?.onRemoteKey?.((key, repeat) => onKeyDown(new KeyboardEvent('keydown', { key, repeat, cancelable: true })));
     // Keep focus alive: if the focused node disappears, refocus something.
     const mo = new MutationObserver(() => {
       const cur = document.activeElement;

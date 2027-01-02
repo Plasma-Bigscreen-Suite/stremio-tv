@@ -28,6 +28,8 @@ Window {
         id: shell
         WebChannel.id: "native"
         videoDiagnostics: videoOutput.diagnostics
+        dolbyVisionOffered: externalPlayer.offered
+        onNextAnnounced: (url) => externalPlayer.prepare(url)
     }
 
     MpvController {
@@ -72,6 +74,17 @@ Window {
         item: video
         window: window
         mode: shell.hdrMode
+    }
+
+    // Dolby Vision films, through a player that takes the whole display. It stands in for mpv:
+    // everything above goes on talking to that.
+    ExternalPlayer {
+        id: externalPlayer
+        player: mpv
+        control: appControl
+        mode: shell.dolbyVisionMode
+        soundDelay: shell.dolbyVisionDelay
+        onKeyPressed: (key, repeat) => shell.remoteKey(key, repeat)
     }
 
     WebEngineProfile {

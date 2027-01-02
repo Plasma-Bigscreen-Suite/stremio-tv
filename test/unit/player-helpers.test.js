@@ -57,6 +57,50 @@ test('the HDR setting goes to the shell; one without HDR output is left alone', 
   } finally { delete globalThis.window; }
 });
 
+test('the Dolby Vision setting goes to a shell that has a player for it', async () => {
+  const { applyDolbyVisionMode, dolbyVisionOffered, DOLBY_VISION_MODES } = await import('../../ui/js/mpv-video.js');
+  assert.deepEqual(DOLBY_VISION_MODES.map((m) => m.label), ['Automatic', 'Off']);
+  const told = [];
+  globalThis.window = {};
+  try {
+    assert.equal(dolbyVisionOffered(), false);
+    window.shell = {};
+    assert.equal(dolbyVisionOffered(), false);
+    applyDolbyVisionMode({ dolbyVision: 'auto' });
+    window.shell = { setDolbyVisionMode: (m) => told.push(m), dolbyVisionOffered: () => false };
+    assert.equal(dolbyVisionOffered(), false);
+    window.shell.dolbyVisionOffered = () => true;
+    assert.equal(dolbyVisionOffered(), true);
+    applyDolbyVisionMode({ dolbyVision: 'off' });
+    assert.deepEqual(told, ['off']);
+  } finally { delete globalThis.window; }
+});
+
+test('the Dolby Vision sound delay goes to a shell that has a player for it', async () => {
+  const { applyDolbyVisionDelay, DOLBY_VISION_DELAYS } = await import('../../ui/js/mpv-video.js');
+  assert.equal(DOLBY_VISION_DELAYS.length, 31);
+  assert.deepEqual([DOLBY_VISION_DELAYS[0], DOLBY_VISION_DELAYS[12], DOLBY_VISION_DELAYS.at(-1)],
+    [{ label: '0 ms', value: 0 }, { label: '120 ms', value: 120 }, { label: '300 ms', value: 300 }]);
+  const told = [];
+  globalThis.window = { shell: {} };
+  try {
+    applyDolbyVisionDelay({ dolbyVisionDelay: 50 });
+    window.shell = { setDolbyVisionDelay: (ms) => told.push(ms) };
+    applyDolbyVisionDelay({ dolbyVisionDelay: 120 });
+    assert.deepEqual(told, [120]);
+  } finally { delete globalThis.window; }
+});
+
+test('why Dolby Vision does not play is one short line, whatever the reason', async () => {
+  const { dolbyVisionNotice } = await import('../../ui/js/mpv-video.js');
+  assert.match(dolbyVisionNotice('external-fallback', 'subtitle-file'), /subtitle/);
+  for (const code of ['Yielded', 'Locked']) assert.match(dolbyVisionNotice('external-waiting', code), /stays paused/);
+  // Yielded too: a film started meanwhile plays in the window.
+  for (const code of ['Busy', 'Yielded', 'open-failed', 'no connection']) {
+    assert.equal(dolbyVisionNotice('external-fallback', code), 'Dolby Vision is not available right now. Playing without it.');
+  }
+});
+
 test('the range label says what the stream has and how it is shown', async () => {
   const { rangeLabel } = await import('../../ui/js/mpv-video.js');
   const surface = { depth: 10, transfer: 'pq', primaries: 'bt.2020', maxLuminance: 1000, maxCll: 900 };

@@ -11,6 +11,8 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
+#include <QUrl>
 #include <memory>
 #include <unistd.h>
 
@@ -65,6 +67,59 @@ inline QByteArray post(const QByteArray &target, const QByteArray &body) {
     return "POST " + target + " HTTP/1.1\r\nHost: tv\r\nContent-Type: application/x-www-form-urlencoded\r\n"
            "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body;
 }
+
+// Files of this machine over HTTP, for libmpv: with byte ranges, and on a thread of its own, since
+// libmpv may keep the test's thread waiting for it. The path of an address is the file's.
+class FileServer {
+public:
+    FileServer() {
+        thread_.start();
+        server_.moveToThread(&thread_);
+        QObject::connect(&server_, &QTcpServer::newConnection, &server_, [this] {
+            while (QTcpSocket *socket = server_.nextPendingConnection()) {
+                QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket] { answer(socket); });
+            }
+        });
+        QMetaObject::invokeMethod(&server_, [this] { server_.listen(QHostAddress::LocalHost, 0); port_ = server_.serverPort(); },
+                                  Qt::BlockingQueuedConnection);
+    }
+    ~FileServer() {
+        QMetaObject::invokeMethod(&server_, [this] {
+            qDeleteAll(server_.findChildren<QTcpSocket *>());
+            server_.close();
+            server_.moveToThread(nullptr);
+        }, Qt::BlockingQueuedConnection);
+        thread_.quit();
+        thread_.wait();
+    }
+    QString url(const QString &file) const { return QStringLiteral("http://127.0.0.1:%1%2").arg(port_).arg(file); }
+
+private:
+    static void answer(QTcpSocket *socket) {
+        QByteArray request = socket->property("request").toByteArray() + socket->readAll();
+        socket->setProperty("request", request);
+        if (!request.contains("\r\n\r\n")) return;
+        QFile file(QUrl(QString::fromLatin1(request.split(' ').value(1))).path());
+        if (!file.open(QIODevice::ReadOnly)) {
+            socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        } else {
+            const QByteArray body = file.readAll(), size = QByteArray::number(body.size());
+            const qsizetype range = request.toLower().indexOf("range: bytes=");
+            const QList<QByteArray> ends = request.mid(range + 13, request.indexOf('\r', range) - range - 13).split('-');
+            const qint64 first = range < 0 ? 0 : ends.value(0).toLongLong();
+            const qint64 last = range < 0 || ends.value(1).isEmpty() ? body.size() - 1 : ends.value(1).toLongLong();
+            const QByteArray part = body.mid(first, last - first + 1);
+            socket->write((range < 0 ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes "
+                                                              + QByteArray::number(first) + '-' + QByteArray::number(last) + '/' + size + "\r\n")
+                          + QByteArray("Accept-Ranges: bytes\r\nConnection: close\r\nContent-Length: ") + QByteArray::number(part.size()) + "\r\n\r\n" + part);
+        }
+        socket->disconnectFromHost();
+    }
+    QThread thread_;
+    QTcpServer server_;
+    quint16 port_ = 0;
+};
 
 // Answers MQTT CONNECT with a CONNACK carrying `code`, or not at all while `silent`.
 class FakeBroker : public QObject {
