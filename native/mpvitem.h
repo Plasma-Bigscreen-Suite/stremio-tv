@@ -35,6 +35,10 @@ signals:
     void contextReady();
     void contextReleased();
 
+protected:
+    QSGNode *updatePaintNode(QSGNode *node, UpdatePaintNodeData *data) override;
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
+
 private:
     QPointer<MpvController> controller_;
     std::shared_ptr<MpvCore> core_;
