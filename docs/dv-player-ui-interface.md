@@ -230,7 +230,8 @@ the shell judges that itself, by the number in them.
 - Key events to the view have to be trusted ones with the DOM names below; the page needs `keydown` only.
 - Every key goes to the page by one of two ways, never both: as a key event to the view, or through
   `shell.onRemoteKey(key, repeat)`. Both end in the same handler.
-- Names are those the draft maps to (`ArrowUp`, `Enter`, `GoBack`, `MediaPlayPause`, `Info` ...).
+- Names are those the draft maps to (`ArrowUp`, `Enter`, `GoBack`, `MediaPlayPause`, `Info` ...). Back may
+  also come as `BrowserBack`, the web engine's own name for it.
 - Repeats: `repeat` true for every one after the first. Held Left and Right seek in growing steps; repeats of
   OK and Back are ignored by the page.
 - The page gives a held key no meaning and has nothing for the emergency exit. The first press of Back does
