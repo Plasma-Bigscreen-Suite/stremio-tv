@@ -969,9 +969,10 @@ flow('native shell end to end', async ({ check, cleanup }) => {
     await check('Dolby Vision: the picture carries the number of its report', png && readMark(png, said.markAt) === said.mark,
       `${png && readMark(png, said.markAt)} ${said.mark} at ${JSON.stringify(said.markAt)} of ${png?.width}x${png?.height}`);
     const [mx, my, mw, mh] = said.layers.find((l) => l.kind === 'menu').rect;
-    const alpha = (x, y) => png.data[(y * png.width + x) * 4 + 3];
-    await check('Dolby Vision: the menu is in its box, and the dimming is not drawn', png && alpha(mx + (mw >> 1), my + (mh >> 1)) === 255 && alpha(20, png.height >> 1) === 0,
-      png && `${alpha(mx + (mw >> 1), my + (mh >> 1))} ${alpha(20, png.height >> 1)}`);
+    const colour = (x, y) => png && [...png.data.subarray((y * png.width + x) * 4, (y * png.width + x) * 4 + 3)];
+    // The window is opaque: black where the page draws nothing, and 2,3,6 where the dimming would be.
+    const inMenu = colour(mx + (mw >> 1), my + (mh >> 1)), beside = colour(20, png?.height >> 1);
+    await check('Dolby Vision: the menu is in its box, and the dimming is not drawn', png && inMenu.some((c) => c > 15) && String(beside) === '0,0,0', `${inMenu} ${beside}`);
     tell('key KEY_BACK');
     await check('Dolby Vision: Back closes the menu', !!await shows('top,bottom'), await layersShown());
     tell('key KEY_BACK');
