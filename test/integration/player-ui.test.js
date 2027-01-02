@@ -174,9 +174,9 @@ flow('the player page over a Dolby Vision film', async ({ check, cleanup }) => {
   await page.evaluate(() => window.__picture.paint('#00f'));
   await check('a change is over the film too', !!await shows('0,0,255'), await why());
 
-  // The remote, by the names the page knows the keys by.
+  // The remote, by the names a keyboard's keys have here: the page takes this Back like `GoBack`.
   await page.evaluate(() => { window.__picture.keys = []; });
-  const KEYS = { KEY_OK: 'Enter', KEY_BACK: 'GoBack', KEY_UP: 'ArrowUp', KEY_LEFT: 'ArrowLeft', KEY_INFO: 'Info', KEY_PLAYPAUSE: 'MediaPlayPause',
+  const KEYS = { KEY_OK: 'Enter', KEY_BACK: 'BrowserBack', KEY_UP: 'ArrowUp', KEY_LEFT: 'ArrowLeft', KEY_INFO: 'Info', KEY_PLAYPAUSE: 'MediaPlayPause',
     KEY_FASTFORWARD: 'MediaFastForward', KEY_REWIND: 'MediaRewind' };
   for (const key of Object.keys(KEYS)) { tell(`key ${key} down`); tell(`key ${key} up`); }
   const wanted = Object.values(KEYS).flatMap((name) => [`+${name}`, `-${name}`]);

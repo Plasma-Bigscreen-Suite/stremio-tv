@@ -347,8 +347,8 @@ private slots:
         rig.page.paint(Qt::blue);
         QVERIFY(rig.shows(Qt::blue));
         QVERIFY(rig.away());
-        // The view never went home between the two.
-        QCOMPARE(rig.order, (QStringList{"taken", "away", "on"}));
+        // The view never went home between the two. (Each film says anew that the display is taken.)
+        QCOMPARE(rig.order, (QStringList{"taken", "away", "on", "taken"}));
     }
 
     // ---- when something is not well ----

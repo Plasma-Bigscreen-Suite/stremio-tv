@@ -10,7 +10,8 @@ file says how the shell keeps it and what it assumes where the contract leaves r
   stays false for good, and the external player shows its own controls.
 - **Keys are key events** of the view, trusted ones. `shell.onRemoteKey` is silent while the player
   forwards its keys and works as before otherwise. The shell makes the repeats of held arrows itself
-  (600 ms, then every 40 ms): the remote's own keyboard sends none.
+  (600 ms, then every 40 ms): the remote's own keyboard sends none. Back arrives as `BrowserBack`, the
+  name the web engine has for that key in the window as well, and not as `GoBack`.
 - **A report is one batch** if it changes eight layers or fewer. With more, what is seen goes first.
 - **Pixels are compared always**, those in `dirty` too. A repeated or too large `dirty` costs a read
   and no upload.
